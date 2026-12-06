@@ -1,0 +1,1110 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =====================================================
+    // 1. IDENTITY AND ACCESS HELPERS
+    // =====================================================
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function emailVerified() {
+      return signedIn()
+        && request.auth.token.email_verified == true;
+    }
+
+    function hasActiveProfile() {
+      return emailVerified()
+        && exists(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        )
+        && get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.accountStatus == 'active';
+    }
+
+    // Admin status requires all three:
+    // verified email, active profile and trusted admin document.
+    function isAdmin() {
+      return hasActiveProfile()
+        && exists(
+          /databases/$(database)/documents/admins/$(request.auth.uid)
+        );
+    }
+
+    function validProviderCategory(category) {
+      return category in [
+        'Public and Private Hospitals',
+        'Primary Healthcare Centres (PHCs)',
+        'Specialist Clinics',
+        'Pharmacies',
+        'Diagnostic and Laboratory Centres',
+        'Maternity Homes',
+        'Dental Clinics',
+        'Eye Clinics',
+        'Physiotherapy Centres',
+        'Mental Health Services',
+        'Emergency Care Centres',
+        'Blood Banks',
+        'Radiology and Imaging Centres',
+        'Telemedicine Providers'
+      ];
+    }
+
+    function validText(value, minimum, maximum) {
+      return value is string
+        && value.size() >= minimum
+        && value.size() <= maximum;
+    }
+
+    function validStringList(value, maximumItems) {
+      return value is list
+        && value.size() <= maximumItems;
+    }
+
+
+    // =====================================================
+    // 2. USER PROFILES
+    // =====================================================
+
+    match /users/{uid} {
+
+      // New accounts can only create ordinary patient profiles.
+      // Privileged roles cannot be self-assigned.
+      allow create: if signedIn()
+        && request.auth.uid == uid
+
+        && request.resource.data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'role',
+          'verificationStatus',
+          'verified',
+          'accountStatus',
+          'state',
+          'cityOrLga',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'role',
+          'verificationStatus',
+          'verified',
+          'accountStatus',
+          'state',
+          'cityOrLga',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && request.resource.data.uid == uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.role == 'patient'
+        && request.resource.data.verificationStatus == 'unverified'
+        && request.resource.data.verified == false
+        && request.resource.data.accountStatus == 'active'
+
+        && validText(request.resource.data.displayName, 1, 100)
+        && validText(request.resource.data.state, 0, 60)
+        && validText(request.resource.data.cityOrLga, 0, 100)
+
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      // Users can read their own profile.
+      // Administrators can read profiles for administration.
+      allow get: if signedIn()
+        && (request.auth.uid == uid || isAdmin());
+
+      allow list: if isAdmin();
+
+      // Users can update only ordinary profile fields.
+      // No client-side change of role, verification or account status.
+            // Users may update ordinary profile details only.
+      // They cannot assign themselves privileged roles.
+      allow update: if (
+
+        // Normal owner profile update.
+        signedIn()
+        && request.auth.uid == uid
+
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            'displayName',
+            'state',
+            'cityOrLga',
+            'updatedAt'
+          ])
+
+        && validText(request.resource.data.displayName, 1, 100)
+        && validText(request.resource.data.state, 0, 60)
+        && validText(request.resource.data.cityOrLga, 0, 100)
+        && request.resource.data.updatedAt == request.time
+
+      ) || (
+
+        // Administrator-only Pharmacy approval promotion.
+        isAdmin()
+
+        && resource.data.uid == uid
+        && resource.data.accountStatus == 'active'
+
+        && resource.data.role in [
+          'patient',
+          'registered_pharmacy',
+          'verified_pharmacist'
+        ]
+
+        // Only these five profile fields may change.
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            'role',
+            'verificationStatus',
+            'verified',
+            'pharmacyProviderId',
+            'updatedAt'
+          ])
+
+        && request.resource.data.uid == uid
+        && request.resource.data.accountStatus == 'active'
+
+        // Preserve an existing verified pharmacist role.
+        && request.resource.data.role ==
+          (
+            resource.data.role == 'verified_pharmacist'
+              ? 'verified_pharmacist'
+              : 'registered_pharmacy'
+          )
+
+        && request.resource.data.verificationStatus == 'verified'
+        && request.resource.data.verified == true
+        && request.resource.data.updatedAt == request.time
+
+        && request.resource.data.keys().hasAll([
+          'pharmacyProviderId'
+        ])
+
+        && request.resource.data.pharmacyProviderId is string
+        && request.resource.data.pharmacyProviderId.size() > 0
+
+        // The linked private application must already exist
+        // and belong to this applicant.
+        && exists(
+          /databases/$(database)/documents/providerSubmissions/$(request.resource.data.pharmacyProviderId)
+        )
+
+        && get(
+          /databases/$(database)/documents/providerSubmissions/$(request.resource.data.pharmacyProviderId)
+        ).data.applicantUserId == uid
+
+        && get(
+          /databases/$(database)/documents/providerSubmissions/$(request.resource.data.pharmacyProviderId)
+        ).data.category == 'Pharmacies'
+
+        && get(
+          /databases/$(database)/documents/providerSubmissions/$(request.resource.data.pharmacyProviderId)
+        ).data.status == 'pending_review'
+
+        // The same atomic batch must approve the application.
+        && getAfter(
+          /databases/$(database)/documents/providerSubmissions/$(request.resource.data.pharmacyProviderId)
+        ).data.status == 'verified'
+
+        && getAfter(
+          /databases/$(database)/documents/providerSubmissions/$(request.resource.data.pharmacyProviderId)
+        ).data.reviewedBy == request.auth.uid
+
+        // The matching public Pharmacy record must also
+        // exist and be verified after that same batch.
+        && existsAfter(
+          /databases/$(database)/documents/providers/$(request.resource.data.pharmacyProviderId)
+        )
+
+        && getAfter(
+          /databases/$(database)/documents/providers/$(request.resource.data.pharmacyProviderId)
+        ).data.category == 'Pharmacies'
+
+        && getAfter(
+          /databases/$(database)/documents/providers/$(request.resource.data.pharmacyProviderId)
+        ).data.verificationStatus == 'verified'
+
+        && getAfter(
+          /databases/$(database)/documents/providers/$(request.resource.data.pharmacyProviderId)
+        ).data.verified == true
+
+        && getAfter(
+          /databases/$(database)/documents/providers/$(request.resource.data.pharmacyProviderId)
+        ).data.verifiedBy == request.auth.uid
+      );
+      // Profile deletion is not available to clients.
+      allow delete: if false;
+    }
+
+
+    // =====================================================
+    // 3. TRUSTED ADMINISTRATORS
+    // =====================================================
+
+    match /admins/{uid} {
+
+      // An administrator may read their own admin record.
+      // Other administrators may read admin records.
+      allow get: if signedIn()
+        && (
+          request.auth.uid == uid
+          || isAdmin()
+        );
+
+      allow list: if isAdmin();
+
+      // Admin documents must be provisioned outside the client.
+      allow create, update, delete: if false;
+    }
+
+
+    // =====================================================
+    // 4. PRIVATE HEALTHCARE PROVIDER APPLICATIONS
+    // =====================================================
+
+    match /providerSubmissions/{submissionId} {
+
+      // Only an authenticated user with a verified email
+      // and active profile can submit an application.
+      allow create: if hasActiveProfile()
+
+        && request.resource.data.keys().hasAll([
+          'applicantUserId',
+          'facilityName',
+          'category',
+          'state',
+          'cityOrLga',
+          'address',
+          'phone',
+          'email',
+          'website',
+          'openingHours',
+          'twentyFourHours',
+          'specialties',
+          'services',
+          'regulatoryBodyHint',
+          'publicContactConsent',
+          'status',
+          'submittedAt'
+        ])
+
+        && request.resource.data.keys().hasOnly([
+          'applicantUserId',
+          'facilityName',
+          'category',
+          'state',
+          'cityOrLga',
+          'address',
+          'phone',
+          'email',
+          'website',
+          'openingHours',
+          'twentyFourHours',
+          'specialties',
+          'services',
+          'regulatoryBodyHint',
+          'publicContactConsent',
+          'status',
+          'submittedAt'
+        ])
+
+        && request.resource.data.applicantUserId == request.auth.uid
+
+        && validText(request.resource.data.facilityName, 2, 150)
+        && validProviderCategory(request.resource.data.category)
+
+        // All 37 Nigerian states/FCT remain supported.
+        // We deliberately do not restrict this to the partial
+        // NIGERIAN_STATES location suggestions list.
+        && validText(request.resource.data.state, 1, 60)
+        && validText(request.resource.data.cityOrLga, 1, 100)
+        && validText(request.resource.data.address, 1, 300)
+
+        && validText(request.resource.data.phone, 0, 30)
+        && validText(request.resource.data.email, 0, 150)
+        && validText(request.resource.data.website, 0, 500)
+        && validText(request.resource.data.openingHours, 0, 150)
+        && validText(request.resource.data.regulatoryBodyHint, 0, 200)
+
+        && request.resource.data.twentyFourHours is bool
+        && request.resource.data.publicContactConsent is bool
+
+        && validStringList(request.resource.data.specialties, 30)
+        && validStringList(request.resource.data.services, 50)
+
+        && request.resource.data.status == 'pending_review'
+        && request.resource.data.submittedAt == request.time;
+
+      // Applications are private to their applicant and administrators.
+      allow get, list: if isAdmin()
+        || (
+          hasActiveProfile()
+          && resource.data.applicantUserId == request.auth.uid
+        );
+
+      // Only administrators can review an application.
+      // They may change only the review fields.
+      allow update: if isAdmin()
+
+        && resource.data.status == 'pending_review'
+
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            'status',
+            'reviewerNote',
+            'reviewedAt',
+            'reviewedBy'
+          ])
+
+        && request.resource.data.status in [
+          'verified',
+          'rejected'
+        ]
+
+        && validText(request.resource.data.reviewerNote, 0, 1000)
+        && request.resource.data.reviewedAt == request.time
+        && request.resource.data.reviewedBy == request.auth.uid;
+
+      allow delete: if false;
+    }
+
+
+    // =====================================================
+    // 5. APPROVED PUBLIC HEALTHCARE PROVIDERS
+    // =====================================================
+
+    match /providers/{providerId} {
+
+      // Public users can see only approved providers.
+      // Admins can also inspect provider records.
+      allow get, list: if isAdmin()
+        || (
+          resource.data.verificationStatus == 'verified'
+          && resource.data.verified == true
+        );
+
+      // Only administrators can publish provider records.
+      // Every published record must match its private application.
+      allow create, update: if isAdmin()
+
+        && exists(
+          /databases/$(database)/documents/providerSubmissions/$(providerId)
+        )
+
+        && get(
+          /databases/$(database)/documents/providerSubmissions/$(providerId)
+        ).data.status == 'pending_review'
+
+        && request.resource.data.keys().hasAll([
+          'name',
+          'category',
+          'state',
+          'cityOrLga',
+          'address',
+          'phone',
+          'email',
+          'website',
+          'openingHours',
+          'twentyFourHours',
+          'specialties',
+          'services',
+          'verificationStatus',
+          'verified',
+          'verificationNote',
+          'verifiedAt',
+          'verifiedBy',
+          'submittedAt'
+        ])
+
+        && request.resource.data.keys().hasOnly([
+          'name',
+          'category',
+          'state',
+          'cityOrLga',
+          'address',
+          'phone',
+          'email',
+          'website',
+          'openingHours',
+          'twentyFourHours',
+          'specialties',
+          'services',
+          'verificationStatus',
+          'verified',
+          'verificationNote',
+          'verifiedAt',
+          'verifiedBy',
+          'submittedAt'
+        ])
+
+        && validText(request.resource.data.name, 2, 150)
+        && validProviderCategory(request.resource.data.category)
+        && validText(request.resource.data.state, 1, 60)
+        && validText(request.resource.data.cityOrLga, 1, 100)
+        && validText(request.resource.data.address, 1, 300)
+
+        && validText(request.resource.data.phone, 0, 30)
+        && validText(request.resource.data.email, 0, 150)
+        && validText(request.resource.data.website, 0, 500)
+        && validText(request.resource.data.openingHours, 0, 150)
+
+        && request.resource.data.twentyFourHours is bool
+        && validStringList(request.resource.data.specialties, 30)
+        && validStringList(request.resource.data.services, 50)
+
+        && request.resource.data.verificationStatus == 'verified'
+        && request.resource.data.verified == true
+
+        && validText(request.resource.data.verificationNote, 0, 1000)
+        && request.resource.data.verifiedAt == request.time
+        && request.resource.data.verifiedBy == request.auth.uid
+
+        // The public record must correspond to the submitted application.
+        && request.resource.data.name ==
+          get(
+            /databases/$(database)/documents/providerSubmissions/$(providerId)
+          ).data.facilityName
+
+        && request.resource.data.category ==
+          get(
+            /databases/$(database)/documents/providerSubmissions/$(providerId)
+          ).data.category
+
+        && request.resource.data.state ==
+          get(
+            /databases/$(database)/documents/providerSubmissions/$(providerId)
+          ).data.state
+
+        && request.resource.data.cityOrLga ==
+          get(
+            /databases/$(database)/documents/providerSubmissions/$(providerId)
+          ).data.cityOrLga
+
+        && request.resource.data.address ==
+          get(
+            /databases/$(database)/documents/providerSubmissions/$(providerId)
+          ).data.address
+
+        && request.resource.data.openingHours ==
+          get(
+            /databases/$(database)/documents/providerSubmissions/$(providerId)
+          ).data.openingHours
+
+        && request.resource.data.twentyFourHours ==
+          get(
+            /databases/$(database)/documents/providerSubmissions/$(providerId)
+          ).data.twentyFourHours
+
+        && request.resource.data.specialties ==
+          get(
+            /databases/$(database)/documents/providerSubmissions/$(providerId)
+          ).data.specialties
+
+        && request.resource.data.services ==
+          get(
+            /databases/$(database)/documents/providerSubmissions/$(providerId)
+          ).data.services
+
+        // Contact details must match the applicant's consent.
+        && (
+          (
+            get(
+              /databases/$(database)/documents/providerSubmissions/$(providerId)
+            ).data.publicContactConsent == true
+
+            && request.resource.data.phone ==
+              get(
+                /databases/$(database)/documents/providerSubmissions/$(providerId)
+              ).data.phone
+
+            && request.resource.data.email ==
+              get(
+                /databases/$(database)/documents/providerSubmissions/$(providerId)
+              ).data.email
+          )
+          ||
+          (
+            get(
+              /databases/$(database)/documents/providerSubmissions/$(providerId)
+            ).data.publicContactConsent == false
+
+            && request.resource.data.phone == ''
+            && request.resource.data.email == ''
+          )
+        )
+
+        // The approval operation must retain the original submission time.
+        && request.resource.data.submittedAt ==
+          get(
+            /databases/$(database)/documents/providerSubmissions/$(providerId)
+          ).data.submittedAt;
+
+      allow delete: if false;
+    }
+
+
+    // =====================================================
+    // 6. OTHER MODULES - TEMPORARILY LOCKED
+    // =====================================================
+
+    // Medicine Search, pharmacy verification, emergency-related
+    // workflows, moderation, notifications and audit operations
+    // remain unavailable to client writes until their service
+    // implementations and complete data schemas are reviewed.
+    //
+    // The default-deny rule below protects these collections.
+    // Do not add permissive rules merely to make unfinished
+    // module screens appear functional.
+
+
+    
+    // =====================================================
+    // 6. MEDICINE SEARCH — SECURE FIRESTORE ACCESS
+    // =====================================================
+
+    match /medicineRequests/{requestId} {
+
+      // Signed-in users with active, verified-email accounts
+      // can read only open and resolved requests.
+      allow get, list: if hasActiveProfile()
+        && resource.data.status in ['open', 'resolved'];
+
+      // Create a request with no private phone number in this document.
+      allow create: if hasActiveProfile()
+        && request.resource.data.keys().hasAll([
+          'requesterId', 'requesterDisplayName',
+          'requesterPhoneDisplay', 'shareContactConsent',
+          'medicineName', 'genericEquivalentAccepted',
+          'brandPreference', 'strength', 'dosageForm',
+          'quantityNeeded', 'state', 'cityOrLga',
+          'urgencyNote', 'prescriptionOnlyFlag',
+          'prescriptionConfirmed', 'status', 'createdAt',
+          'responsesCount', 'isSampleRecord'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'requesterId', 'requesterDisplayName',
+          'requesterPhoneDisplay', 'shareContactConsent',
+          'medicineName', 'genericEquivalentAccepted',
+          'brandPreference', 'strength', 'dosageForm',
+          'quantityNeeded', 'state', 'cityOrLga',
+          'urgencyNote', 'prescriptionOnlyFlag',
+          'prescriptionConfirmed', 'status', 'createdAt',
+          'responsesCount', 'isSampleRecord'
+        ])
+        && request.resource.data.requesterId == request.auth.uid
+        && request.resource.data.requesterDisplayName is string
+        && request.resource.data.requesterDisplayName.size() <= 100
+        && request.resource.data.medicineName is string
+        && request.resource.data.medicineName.size() >= 1
+        && request.resource.data.medicineName.size() <= 150
+        && request.resource.data.strength is string
+        && request.resource.data.strength.size() <= 80
+        && request.resource.data.quantityNeeded is string
+        && request.resource.data.quantityNeeded.size() <= 100
+        && request.resource.data.brandPreference is string
+        && request.resource.data.brandPreference.size() <= 150
+        && request.resource.data.state is string
+        && request.resource.data.state.size() <= 60
+        && request.resource.data.cityOrLga is string
+        && request.resource.data.cityOrLga.size() <= 100
+        && request.resource.data.urgencyNote is string
+        && request.resource.data.urgencyNote.size() <= 500
+        && request.resource.data.dosageForm in [
+          'Capsules', 'Tablets', 'Syrup / Suspension',
+          'Injection / Vial', 'Inhaler',
+          'Cream / Ointment', 'Drops', 'Other'
+        ]
+        && request.resource.data.shareContactConsent is bool
+        && request.resource.data.genericEquivalentAccepted is bool
+        && request.resource.data.prescriptionOnlyFlag is bool
+        && request.resource.data.prescriptionConfirmed is bool
+        && request.resource.data.requesterPhoneDisplay is string
+        && request.resource.data.status == 'open'
+        && request.resource.data.responsesCount == 0
+        && request.resource.data.isSampleRecord == false
+        && request.resource.data.createdAt == request.time;
+
+      // Request owner can resolve their request.
+      // Administrators can also resolve it.
+      allow update: if (
+        hasActiveProfile()
+        && resource.data.requesterId == request.auth.uid
+        && resource.data.status == 'open'
+        && request.resource.data.status == 'resolved'
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'status', 'resolvedAt', 'resolvedBy'
+          ])
+        && request.resource.data.resolvedBy == request.auth.uid
+        && request.resource.data.resolvedAt == request.time
+      ) || (
+        isAdmin()
+        && resource.data.status == 'open'
+        && request.resource.data.status == 'resolved'
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'status', 'resolvedAt', 'resolvedBy'
+          ])
+        && request.resource.data.resolvedBy == request.auth.uid
+        && request.resource.data.resolvedAt == request.time
+      ) || (
+        // A verified pharmacy representative may increase
+        // the response count only with a matching response
+        // created in the same atomic transaction.
+        hasActiveProfile()
+        && resource.data.status == 'open'
+        && get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.role in ['registered_pharmacy', 'verified_pharmacist']
+        && get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.verificationStatus == 'verified'
+        && get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.verified == true
+        && get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.pharmacyProviderId is string
+        && get(
+          /databases/$(database)/documents/providers/$(get(
+            /databases/$(database)/documents/users/$(request.auth.uid)
+          ).data.pharmacyProviderId)
+        ).data.verificationStatus == 'verified'
+        && get(
+          /databases/$(database)/documents/providers/$(get(
+            /databases/$(database)/documents/users/$(request.auth.uid)
+          ).data.pharmacyProviderId)
+        ).data.verified == true
+        && get(
+          /databases/$(database)/documents/providers/$(get(
+            /databases/$(database)/documents/users/$(request.auth.uid)
+          ).data.pharmacyProviderId)
+        ).data.category == 'Pharmacies'
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'responsesCount', 'lastResponseId'
+          ])
+        && request.resource.data.responsesCount
+          == resource.data.responsesCount + 1
+        && request.resource.data.lastResponseId is string
+        && getAfter(
+          /databases/$(database)/documents/pharmacyResponses/$(request.resource.data.lastResponseId)
+        ).data.requestId == requestId
+        && getAfter(
+          /databases/$(database)/documents/pharmacyResponses/$(request.resource.data.lastResponseId)
+        ).data.responderUserId == request.auth.uid
+        && getAfter(
+          /databases/$(database)/documents/pharmacyResponses/$(request.resource.data.lastResponseId)
+        ).data.status == 'visible'
+      ) || (
+        // Administrator moderation can hide a request.
+        isAdmin()
+        && resource.data.status in ['open', 'resolved']
+        && request.resource.data.status == 'hidden_by_moderator'
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'status', 'moderatedAt', 'moderatedBy'
+          ])
+        && request.resource.data.moderatedBy == request.auth.uid
+        && request.resource.data.moderatedAt == request.time
+      );
+
+      allow delete: if false;
+    }
+
+
+    // Private phone details are kept separate from public requests.
+    match /medicineRequestPrivate/{requestId} {
+
+      allow create: if hasActiveProfile()
+        && request.resource.data.keys().hasAll([
+          'requestId', 'requesterId', 'contactPhone', 'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'requestId', 'requesterId', 'contactPhone', 'createdAt'
+        ])
+        && request.resource.data.requestId == requestId
+        && request.resource.data.requesterId == request.auth.uid
+        && request.resource.data.contactPhone is string
+        && request.resource.data.contactPhone.size() >= 7
+        && request.resource.data.contactPhone.size() <= 30
+        && request.resource.data.createdAt == request.time
+        && existsAfter(
+          /databases/$(database)/documents/medicineRequests/$(requestId)
+        )
+        && getAfter(
+          /databases/$(database)/documents/medicineRequests/$(requestId)
+        ).data.requesterId == request.auth.uid
+        && getAfter(
+          /databases/$(database)/documents/medicineRequests/$(requestId)
+        ).data.shareContactConsent == true;
+
+      // Only the requester and administrators can read private contact data.
+      allow get: if hasActiveProfile()
+        && (
+          resource.data.requesterId == request.auth.uid
+          || isAdmin()
+        );
+
+      allow list, update, delete: if false;
+    }
+
+
+    // Pharmacy responses.
+    match /pharmacyResponses/{responseId} {
+
+      allow get, list: if hasActiveProfile()
+        && resource.data.status == 'visible';
+
+      allow create: if hasActiveProfile()
+        && get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.role in ['registered_pharmacy', 'verified_pharmacist']
+        && get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.verificationStatus == 'verified'
+        && get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.verified == true
+        && get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.pharmacyProviderId == request.resource.data.providerId
+        && get(
+          /databases/$(database)/documents/providers/$(request.resource.data.providerId)
+        ).data.verificationStatus == 'verified'
+        && get(
+          /databases/$(database)/documents/providers/$(request.resource.data.providerId)
+        ).data.verified == true
+        && get(
+          /databases/$(database)/documents/providers/$(request.resource.data.providerId)
+        ).data.category == 'Pharmacies'
+        && exists(
+          /databases/$(database)/documents/medicineRequests/$(request.resource.data.requestId)
+        )
+        && get(
+          /databases/$(database)/documents/medicineRequests/$(request.resource.data.requestId)
+        ).data.status == 'open'
+        && request.resource.data.keys().hasAll([
+          'requestId', 'responderUserId', 'providerId',
+          'pharmacyName', 'pharmacistDisplayName',
+          'responderRole', 'verificationVerified',
+          'state', 'cityOrLga', 'address', 'phone',
+          'openingHours', 'stockStatus',
+          'availableFormulation', 'priceGuideNgn',
+          'note', 'createdAt', 'status'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'requestId', 'responderUserId', 'providerId',
+          'pharmacyName', 'pharmacistDisplayName',
+          'responderRole', 'verificationVerified',
+          'state', 'cityOrLga', 'address', 'phone',
+          'openingHours', 'stockStatus',
+          'availableFormulation', 'priceGuideNgn',
+          'note', 'createdAt', 'status'
+        ])
+        && request.resource.data.responderUserId == request.auth.uid
+        && request.resource.data.responderRole ==
+          get(
+            /databases/$(database)/documents/users/$(request.auth.uid)
+          ).data.role
+        && request.resource.data.verificationVerified == true
+        && request.resource.data.pharmacyName ==
+          get(
+            /databases/$(database)/documents/providers/$(request.resource.data.providerId)
+          ).data.name
+        && request.resource.data.state ==
+          get(
+            /databases/$(database)/documents/providers/$(request.resource.data.providerId)
+          ).data.state
+        && request.resource.data.cityOrLga ==
+          get(
+            /databases/$(database)/documents/providers/$(request.resource.data.providerId)
+          ).data.cityOrLga
+        && request.resource.data.stockStatus in [
+          'in_stock', 'low_stock', 'can_order_same_day'
+        ]
+        && request.resource.data.availableFormulation is string
+        && request.resource.data.availableFormulation.size() <= 150
+        && request.resource.data.priceGuideNgn is string
+        && request.resource.data.priceGuideNgn.size() <= 100
+        && request.resource.data.note is string
+        && request.resource.data.note.size() <= 1000
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.status == 'visible';
+
+      allow update: if isAdmin()
+        && resource.data.status == 'visible'
+        && request.resource.data.status == 'hidden_by_moderator'
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'status', 'moderatedAt', 'moderatedBy'
+          ])
+        && request.resource.data.moderatedBy == request.auth.uid
+        && request.resource.data.moderatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+
+    // Individual pharmacist verification applications.
+    match /pharmacyVerifications/{submissionId} {
+
+      allow create: if hasActiveProfile()
+        && get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.role in ['patient', 'registered_pharmacy']
+        && request.resource.data.keys().hasAll([
+          'applicantUserId', 'providerId', 'providerName',
+          'pharmacistName', 'pcnRegistrationNumber',
+          'status', 'submittedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'applicantUserId', 'providerId', 'providerName',
+          'pharmacistName', 'pcnRegistrationNumber',
+          'status', 'submittedAt'
+        ])
+        && request.resource.data.applicantUserId == request.auth.uid
+        && request.resource.data.providerId is string
+        && request.resource.data.providerName is string
+        && request.resource.data.pharmacistName is string
+        && request.resource.data.pharmacistName.size() >= 2
+        && request.resource.data.pharmacistName.size() <= 120
+        && request.resource.data.pcnRegistrationNumber is string
+        && request.resource.data.pcnRegistrationNumber.size() >= 2
+        && request.resource.data.pcnRegistrationNumber.size() <= 80
+        && request.resource.data.status == 'pending_review'
+        && request.resource.data.submittedAt == request.time
+        && get(
+          /databases/$(database)/documents/providers/$(request.resource.data.providerId)
+        ).data.verificationStatus == 'verified'
+        && get(
+          /databases/$(database)/documents/providers/$(request.resource.data.providerId)
+        ).data.verified == true
+        && get(
+          /databases/$(database)/documents/providers/$(request.resource.data.providerId)
+        ).data.category == 'Pharmacies'
+        && request.resource.data.providerName ==
+          get(
+            /databases/$(database)/documents/providers/$(request.resource.data.providerId)
+          ).data.name;
+
+      allow get, list: if isAdmin()
+        || (
+          hasActiveProfile()
+          && resource.data.applicantUserId == request.auth.uid
+        );
+
+      allow update: if isAdmin()
+        && resource.data.status == 'pending_review'
+        && request.resource.data.status in ['verified', 'rejected']
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'status', 'reviewNote', 'reviewedBy', 'reviewedAt'
+          ])
+        && request.resource.data.reviewNote is string
+        && request.resource.data.reviewNote.size() <= 1000
+        && request.resource.data.reviewedBy == request.auth.uid
+        && request.resource.data.reviewedAt == request.time
+        && (
+          request.resource.data.status == 'rejected'
+          || (
+            exists(
+              /databases/$(database)/documents/providers/$(resource.data.providerId)
+            )
+            && get(
+              /databases/$(database)/documents/providers/$(resource.data.providerId)
+            ).data.verificationStatus == 'verified'
+            && get(
+              /databases/$(database)/documents/providers/$(resource.data.providerId)
+            ).data.verified == true
+            && get(
+              /databases/$(database)/documents/providers/$(resource.data.providerId)
+            ).data.category == 'Pharmacies'
+          )
+        );
+
+      allow delete: if false;
+    }
+
+
+    // Applicant profile updates and administrator pharmacist approval.
+    // This is an additional match: it does not remove the existing
+    // Healthcare Directory profile rules above.
+    match /users/{uid} {
+
+      // Applicants may mark their own application as pending.
+      // This does not grant any privileged role.
+      allow update: if hasActiveProfile()
+        && request.auth.uid == uid
+        && resource.data.role == 'patient'
+        && resource.data.verificationStatus == 'unverified'
+        && resource.data.verified == false
+        && request.resource.data.verificationStatus == 'pending_review'
+        && request.resource.data.verified == false
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'verificationStatus', 'verified', 'updatedAt'
+          ])
+        && request.resource.data.updatedAt == request.time;
+
+      // Only a trusted administrator can approve a pharmacist.
+      allow update: if isAdmin()
+        && resource.data.accountStatus == 'active'
+        && resource.data.role in ['patient', 'registered_pharmacy']
+        && request.resource.data.role == 'verified_pharmacist'
+        && request.resource.data.verificationStatus == 'verified'
+        && request.resource.data.verified == true
+        && request.resource.data.pharmacyProviderId is string
+        && get(
+          /databases/$(database)/documents/providers/$(request.resource.data.pharmacyProviderId)
+        ).data.verificationStatus == 'verified'
+        && get(
+          /databases/$(database)/documents/providers/$(request.resource.data.pharmacyProviderId)
+        ).data.verified == true
+        && get(
+          /databases/$(database)/documents/providers/$(request.resource.data.pharmacyProviderId)
+        ).data.category == 'Pharmacies'
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'role', 'verificationStatus', 'verified',
+            'pharmacyProviderId', 'updatedAt'
+          ])
+        && request.resource.data.updatedAt == request.time;
+
+      // An administrator may reject a pending pharmacist application.
+      allow update: if isAdmin()
+        && resource.data.role == 'patient'
+        && resource.data.verificationStatus == 'pending_review'
+        && request.resource.data.role == 'patient'
+        && request.resource.data.verificationStatus == 'rejected'
+        && request.resource.data.verified == false
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'verificationStatus', 'verified', 'updatedAt'
+          ])
+        && request.resource.data.updatedAt == request.time;
+    }
+
+
+    // User-submitted moderation reports.
+    match /moderationReports/{reportId} {
+
+      allow create: if hasActiveProfile()
+        && request.resource.data.keys().hasAll([
+          'targetType', 'targetId', 'reason',
+          'details', 'reportedByUserId', 'createdAt', 'status'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'targetType', 'targetId', 'reason',
+          'details', 'reportedByUserId', 'createdAt', 'status'
+        ])
+        && request.resource.data.targetType in [
+          'medicine_request', 'pharmacy_response', 'provider_listing'
+        ]
+        && request.resource.data.targetId is string
+        && request.resource.data.targetId.size() > 0
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() > 0
+        && request.resource.data.reason.size() <= 120
+        && request.resource.data.details is string
+        && request.resource.data.details.size() <= 2000
+        && request.resource.data.reportedByUserId == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.status == 'open'
+        && (
+          (
+            request.resource.data.targetType == 'medicine_request'
+            && exists(
+              /databases/$(database)/documents/medicineRequests/$(request.resource.data.targetId)
+            )
+          )
+          || (
+            request.resource.data.targetType == 'pharmacy_response'
+            && exists(
+              /databases/$(database)/documents/pharmacyResponses/$(request.resource.data.targetId)
+            )
+          )
+          || (
+            request.resource.data.targetType == 'provider_listing'
+            && exists(
+              /databases/$(database)/documents/providers/$(request.resource.data.targetId)
+            )
+          )
+        );
+
+      allow get, list: if isAdmin();
+
+      allow update: if isAdmin()
+        && resource.data.status in ['open', 'under_review']
+        && request.resource.data.status in ['action_taken', 'dismissed']
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'status', 'moderatedBy', 'moderatedAt'
+          ])
+        && request.resource.data.moderatedBy == request.auth.uid
+        && request.resource.data.moderatedAt == request.time;
+
+      allow delete: if false;
+    }
+// =====================================================
+    // 7. DEFAULT DENY
+    // =====================================================
+match /users/{uid}/fcmTokens/{tokenId} {
+  allow get, list: if hasActiveProfile()
+    && request.auth.uid == uid;
+
+  allow create: if hasActiveProfile()
+    && request.auth.uid == uid
+    && request.resource.data.keys().hasAll([
+      'token',
+      'platform',
+      'createdAt',
+      'updatedAt'
+    ])
+    && request.resource.data.keys().hasOnly([
+      'token',
+      'platform',
+      'createdAt',
+      'updatedAt'
+    ])
+    && request.resource.data.token is string
+    && request.resource.data.token.size() >= 20
+    && request.resource.data.token.size() <= 4096
+    && request.resource.data.platform == 'android'
+    && request.resource.data.createdAt == request.time
+    && request.resource.data.updatedAt == request.time;
+
+  allow update: if hasActiveProfile()
+    && request.auth.uid == uid
+    && request.resource.data.diff(resource.data)
+         .affectedKeys().hasOnly(['token', 'platform', 'updatedAt'])
+    && request.resource.data.token is string
+    && request.resource.data.token.size() >= 20
+    && request.resource.data.token.size() <= 4096
+    && request.resource.data.platform == 'android'
+    && request.resource.data.updatedAt == request.time;
+
+  allow delete: if hasActiveProfile()
+    && request.auth.uid == uid;
+}
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

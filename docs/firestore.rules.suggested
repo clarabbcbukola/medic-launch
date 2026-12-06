@@ -1,0 +1,109 @@
+rules_version = '2';
+
+// Suggested Firestore Security Rules for Medic Launch Extension Modules
+// Enforce Firebase Authentication + Custom Claims (role, verified) on a live backend.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.role == 'administrator';
+    }
+
+    function isVerifiedPharmacyResponder() {
+      return isSignedIn()
+        && (request.auth.token.role == 'registered_pharmacy' || request.auth.token.role == 'verified_pharmacist')
+        && request.auth.token.verified == true;
+    }
+
+    // User profile & role records (role/verified must ONLY be mutated by Admin / Cloud Functions)
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create: if isOwner(uid)
+        && request.resource.data.role == 'patient'
+        && request.resource.data.verified == false;
+      allow update: if (isOwner(uid)
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.verified == resource.data.verified)
+        || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // Per-user custom emergency numbers
+    match /users/{uid}/emergencyContacts/{contactId} {
+      allow read, write: if isOwner(uid);
+    }
+
+    // Approved public Healthcare Provider Directory
+    match /providers/{providerId} {
+      allow read: if resource.data.verificationStatus != 'rejected' || isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Facility registration submissions (always start as pending_review, verified == false)
+    match /providerSubmissions/{submissionId} {
+      allow create: if isSignedIn()
+        && request.resource.data.verificationStatus == 'pending_review'
+        && request.resource.data.verified == false
+        && request.resource.data.submittedByUid == request.auth.uid;
+      allow read: if isAdmin() || (isSignedIn() && resource.data.submittedByUid == request.auth.uid);
+      allow update, delete: if isAdmin();
+    }
+
+    // Nigeria Medicine Search Requests
+    match /medicineRequests/{requestId} {
+      allow read: if resource.data.status != 'hidden_by_moderator' || isAdmin();
+      allow create: if isSignedIn()
+        && request.resource.data.requesterId == request.auth.uid
+        && request.resource.data.status == 'open'
+        && request.resource.data.restrictedControlled == false;
+
+      // Only the requester (to mark resolved) or administrator may update
+      allow update: if isAdmin()
+        || (isOwner(resource.data.requesterId)
+          && request.resource.data.requesterId == resource.data.requesterId
+          && request.resource.data.status in ['open', 'resolved']);
+      allow delete: if isAdmin();
+
+      // Pharmacy stock responses: ONLY verified pharmacies/pharmacists may create
+      match /responses/{responseId} {
+        allow read: if resource.data.status == 'visible' || isAdmin();
+        allow create: if isVerifiedPharmacyResponder()
+          && request.resource.data.responderUserId == request.auth.uid
+          && request.resource.data.verificationVerified == true
+          && request.resource.data.status == 'visible';
+        allow update, delete: if isAdmin() || isOwner(resource.data.responderUserId);
+      }
+    }
+
+    // Pharmacy & Pharmacist credential verification queue
+    match /pharmacyVerifications/{verificationId} {
+      allow create: if isSignedIn()
+        && request.resource.data.applicantUserId == request.auth.uid
+        && request.resource.data.status == 'pending_review';
+      allow read: if isAdmin() || (isSignedIn() && resource.data.applicantUserId == request.auth.uid);
+      allow update, delete: if isAdmin();
+    }
+
+    // Safety & abuse moderation reports
+    match /moderationReports/{reportId} {
+      allow create: if isSignedIn()
+        && request.resource.data.reportedByUserId == request.auth.uid
+        && request.resource.data.status == 'open';
+      allow read, update, delete: if isAdmin();
+    }
+
+    // User notifications
+    match /notifications/{notificationId} {
+      allow read, update: if isSignedIn() && resource.data.recipientUserId == request.auth.uid;
+      allow create, delete: if isAdmin();
+    }
+  }
+}

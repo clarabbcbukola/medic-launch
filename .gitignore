@@ -1,0 +1,29 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# Firebase Android and server credentials
+**/google-services.json
+**/*service-account*.json
+**/*serviceAccount*.json
+.runtimeconfig.json
+ 
+# Local Android build files 
+android/.gradle/ 
+android/local.properties 
+android/launcher-icon-backup-20261205/ 
+# Old working backups 
+*.bak 
+*.backup 
+*.before-* 
+*.wallpaper-backup 
+*.demo-backup 
+*.drawer-glass-backup 
+*.pre-navigation-backup 
+*backup* 
+*.bak* 

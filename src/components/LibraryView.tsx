@@ -1,0 +1,434 @@
+import React, { useState } from 'react';
+import {
+  BookmarkCheck,
+  BookOpenCheck,
+  Lock,
+  NotebookPen,
+  PhoneCall,
+  Pin,
+  Plus,
+  Trash2,
+  WifiOff,
+} from 'lucide-react';
+import { CLINICAL_FORMULARY, NSTG_OFFLINE_PROTOCOLS } from '../data/formulary';
+import { ClinicalNote, EmergencyContact, LauncherSettings } from '../types/medic';
+import { ClinicalImage } from './ClinicalImage';
+
+interface LibraryViewProps {
+  savedDrugIds: string[];
+  onOpenDrug: (drugId: string) => void;
+  onRemoveSavedDrug: (drugId: string) => void;
+  notes: ClinicalNote[];
+  onSaveNotes: (notes: ClinicalNote[]) => void;
+  emergencyContacts: EmergencyContact[];
+  onSaveContacts: (contacts: EmergencyContact[]) => void;
+  settings: LauncherSettings;
+  onUpdateSettings: (next: LauncherSettings) => void;
+}
+
+export const LibraryView: React.FC<LibraryViewProps> = ({
+  savedDrugIds,
+  onOpenDrug,
+  onRemoveSavedDrug,
+  notes,
+  onSaveNotes,
+  emergencyContacts,
+  onSaveContacts,
+  settings,
+  onUpdateSettings,
+}) => {
+  const [section, setSection] = useState<'drugs' | 'protocols' | 'notes' | 'contacts'>('drugs');
+  const [noteTitle, setNoteTitle] = useState('');
+  const [noteCategory, setNoteCategory] = useState('Ward Protocol');
+  const [noteBody, setNoteBody] = useState('');
+
+  const [contactName, setContactName] = useState('');
+  const [contactRole, setContactRole] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+
+  const savedDrugs = CLINICAL_FORMULARY.filter((d) => savedDrugIds.includes(d.id));
+
+  const handleAddNote = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!noteTitle.trim() || !noteBody.trim()) return;
+    const next: ClinicalNote = {
+      id: `note-${Date.now()}`,
+      title: noteTitle.trim(),
+      category: noteCategory,
+      body: noteBody.trim(),
+      pinned: false,
+      updatedAt: new Date().toISOString().slice(0, 10),
+    };
+    onSaveNotes([next, ...notes]);
+    setNoteTitle('');
+    setNoteBody('');
+  };
+
+  const handleAddContact = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!contactName.trim() || !contactPhone.trim()) return;
+    const next: EmergencyContact = {
+      id: `ec-${Date.now()}`,
+      name: contactName.trim(),
+      role: contactRole.trim() || 'Hospital On-Call Desk',
+      phone: contactPhone.trim(),
+      locationNote: 'Facility Custom Contact',
+    };
+    onSaveContacts([...emergencyContacts, next]);
+    setContactName('');
+    setContactRole('');
+    setContactPhone('');
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header & Offline / Low-Data Controls */}
+      <section className="p-5 sm:p-6 rounded-3xl bg-[var(--ml-surface)] border border-[var(--ml-border)] ring-1 ring-white/20 dark:ring-white/10 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            {!settings.lowDataMode && (
+              <div className="hidden sm:block w-16 h-16 rounded-2xl overflow-hidden border border-[var(--ml-border)] shrink-0">
+                <ClinicalImage
+                  src="./src/assets/images/clinical_workstation_emblem_1794832211572.jpg"
+                  alt="Medical glass prism and caduceus emblem"
+                  fallbackTitle="Library"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            )}
+            <div>
+              <h1 className="text-xl sm:text-2xl font-bold text-[var(--ml-text)]">
+                Offline Clinical Library & Notes
+              </h1>
+              <p className="text-xs sm:text-sm text-[var(--ml-text-muted)]">
+                Saved medications, Nigerian Standard Treatment protocols, and shift notes cached locally for intermittent connectivity
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateSettings({ ...settings, lowDataMode: !settings.lowDataMode })
+            }
+            className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-semibold border transition-colors flex items-center gap-2 ${
+              settings.lowDataMode
+                ? 'bg-[var(--ml-accent)] text-white border-transparent'
+                : 'bg-[var(--ml-bg)] border-[var(--ml-border)] text-[var(--ml-text)]'
+            }`}
+          >
+            <WifiOff className="w-4 h-4" />
+            <span>{settings.lowDataMode ? 'Low-Data Mode: ON' : 'Enable Low-Data Mode'}</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          {(
+            [
+              { id: 'drugs', label: `Saved Drugs (${savedDrugs.length})` },
+              { id: 'protocols', label: `NSTG Protocols (${NSTG_OFFLINE_PROTOCOLS.length})` },
+              { id: 'notes', label: `Clinical Notes (${notes.length})` },
+              { id: 'contacts', label: `Emergency Contacts (${emergencyContacts.length})` },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSection(tab.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                section === tab.id
+                  ? 'bg-[var(--ml-navy)] text-white dark:bg-[var(--ml-accent)]'
+                  : 'bg-[var(--ml-surface-muted)] text-[var(--ml-text-muted)] hover:text-[var(--ml-text)]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* Section 1: Saved Drugs */}
+      {section === 'drugs' && (
+        <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {savedDrugs.length === 0 ? (
+            <div className="col-span-full p-8 rounded-3xl bg-[var(--ml-surface)] border border-[var(--ml-border)] text-center text-sm text-[var(--ml-text-muted)]">
+              No saved drugs yet. Open Medi Search and tap &ldquo;Save to Library&rdquo; for instant offline access.
+            </div>
+          ) : (
+            savedDrugs.map((drug) => (
+              <div
+                key={drug.id}
+                className="p-5 rounded-3xl bg-[var(--ml-surface)] border border-[var(--ml-border)] flex flex-col justify-between gap-4"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-[var(--ml-text-muted)]">{drug.drugClass}</span>
+                    <BookmarkCheck className="w-4 h-4 text-[var(--ml-accent)] shrink-0" />
+                  </div>
+                  <h3 className="text-base font-bold text-[var(--ml-text)]">{drug.genericName}</h3>
+                  <p className="text-xs text-[var(--ml-text-muted)]">
+                    Brands: {drug.nigerianBrandNames.slice(0, 3).join(', ')}
+                  </p>
+                  <p className="text-xs text-[var(--ml-text)] pt-1 line-clamp-2">
+                    {drug.adultDosage.standardRegimen}
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-3 border-t border-[var(--ml-border)]">
+                  <button
+                    type="button"
+                    onClick={() => onOpenDrug(drug.id)}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--ml-accent)] text-white text-xs font-semibold"
+                  >
+                    Open Reference
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveSavedDrug(drug.id)}
+                    className="min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs text-[var(--ml-text-muted)] hover:text-red-600"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </section>
+      )}
+
+      {/* Section 2: NSTG Offline Protocols */}
+      {section === 'protocols' && (
+        <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {NSTG_OFFLINE_PROTOCOLS.map((proto, idx) => {
+            const protoImages = [
+              { src: './src/assets/images/medical_blood_cells_1794840797060.jpg', alt: 'Malaria haematology blood cells' },
+              { src: './src/assets/images/rx_pharmacy_mortar_1794840800070.jpg', alt: 'Paediatric ORS and pharmacy dispensary' },
+              { src: './src/assets/images/hospital_corridor_sunlit_1794840799302.jpg', alt: 'Sunlit hospital respiratory ward corridor' },
+              { src: './src/assets/images/hospital_icu_night_1794840798476.jpg', alt: 'Critical care ICU clinical station' },
+              { src: './src/assets/images/medical_blood_lab_1794840797824.jpg', alt: 'Sepsis diagnostic blood culture lab tubes' },
+            ];
+            const media = protoImages[idx % protoImages.length];
+            return (
+              <article
+                key={proto.id}
+                className="rounded-3xl bg-[var(--ml-surface)] border border-[var(--ml-border)] overflow-hidden flex flex-col"
+              >
+                {!settings.lowDataMode && (
+                  <div className="h-32 relative overflow-hidden">
+                    <ClinicalImage
+                      src={media.src}
+                      alt={media.alt}
+                      fallbackTitle={proto.category}
+                      className="w-full h-full object-cover"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/20 to-transparent"
+                    />
+                    <div className="absolute bottom-2.5 left-4 right-4 flex items-center justify-between text-[11px] font-medium text-white/90">
+                      <span>{proto.category}</span>
+                      <span>{proto.source}</span>
+                    </div>
+                  </div>
+                )}
+                <div className="p-5 space-y-2.5">
+                  {settings.lowDataMode && (
+                    <div className="flex items-center justify-between gap-2 text-xs text-[var(--ml-text-muted)]">
+                      <span>{proto.category}</span>
+                      <span>{proto.source}</span>
+                    </div>
+                  )}
+                  <div className="flex items-start gap-2.5">
+                    <BookOpenCheck className="w-5 h-5 text-[var(--ml-accent)] shrink-0 mt-0.5" />
+                    <h3 className="text-base font-bold text-[var(--ml-text)]">{proto.title}</h3>
+                  </div>
+                  <p className="text-xs sm:text-sm leading-relaxed text-[var(--ml-text)]">
+                    {proto.summary}
+                  </p>
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      )}
+
+      {/* Section 3: Personal Clinical Shift Notes */}
+      {section === 'notes' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <form
+            onSubmit={handleAddNote}
+            className="lg:col-span-5 p-5 rounded-3xl bg-[var(--ml-surface)] border border-[var(--ml-border)] space-y-4"
+          >
+            <div className="flex items-center gap-2 text-sm font-bold text-[var(--ml-text)]">
+              <NotebookPen className="w-4 h-4 text-[var(--ml-accent)]" />
+              <span>Add Offline Clinical Note</span>
+            </div>
+
+            <div className="p-3 rounded-xl bg-[var(--ml-accent-soft)] border border-[var(--ml-accent)]/25 flex items-start gap-2 text-xs text-[var(--ml-text)]">
+              <Lock className="w-4 h-4 text-[var(--ml-accent-strong)] shrink-0 mt-0.5" />
+              <span>
+                Privacy Guideline: Never store identifiable patient names, phone numbers, or hospital folder numbers in local notes.
+              </span>
+            </div>
+
+            <input
+              type="text"
+              value={noteTitle}
+              onChange={(e) => setNoteTitle(e.target.value)}
+              placeholder="Note title (e.g., Ward 4 Infusion Dilution)"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--ml-bg)] border border-[var(--ml-border)] text-sm text-[var(--ml-text)]"
+            />
+            <select
+              value={noteCategory}
+              onChange={(e) => setNoteCategory(e.target.value)}
+              className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--ml-bg)] border border-[var(--ml-border)] text-sm text-[var(--ml-text)]"
+            >
+              <option>Ward Protocol</option>
+              <option>Emergency</option>
+              <option>Pharmacy Dilution</option>
+              <option>Shift Handover Ref</option>
+            </select>
+            <textarea
+              rows={4}
+              value={noteBody}
+              onChange={(e) => setNoteBody(e.target.value)}
+              placeholder="Write concise clinical reference note..."
+              className="w-full p-3 rounded-xl bg-[var(--ml-bg)] border border-[var(--ml-border)] text-sm text-[var(--ml-text)]"
+            />
+            <button
+              type="submit"
+              className="w-full min-h-[44px] rounded-xl bg-[var(--ml-accent)] hover:bg-[var(--ml-accent-strong)] text-white text-xs font-semibold flex items-center justify-center gap-2"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Save Offline Note</span>
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 space-y-3">
+            {notes.map((n) => (
+              <div
+                key={n.id}
+                className="p-5 rounded-3xl bg-[var(--ml-surface)] border border-[var(--ml-border)] space-y-2"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-xs text-[var(--ml-text-muted)]">
+                      {n.category} · Updated {n.updatedAt}
+                    </div>
+                    <h3 className="text-base font-bold text-[var(--ml-text)] mt-0.5">{n.title}</h3>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label="Pin note"
+                      onClick={() =>
+                        onSaveNotes(
+                          notes.map((item) =>
+                            item.id === n.id ? { ...item, pinned: !item.pinned } : item
+                          )
+                        )
+                      }
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                        n.pinned ? 'text-[var(--ml-accent)] bg-[var(--ml-accent-soft)]' : 'text-[var(--ml-text-muted)]'
+                      }`}
+                    >
+                      <Pin className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Delete note"
+                      onClick={() => onSaveNotes(notes.filter((item) => item.id !== n.id))}
+                      className="w-9 h-9 rounded-xl flex items-center justify-center text-[var(--ml-text-muted)] hover:text-red-600"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <p className="text-sm text-[var(--ml-text)] leading-relaxed">{n.body}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Section 4: Emergency Contacts Directory */}
+      {section === 'contacts' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <form
+            onSubmit={handleAddContact}
+            className="lg:col-span-5 p-5 rounded-3xl bg-[var(--ml-surface)] border border-[var(--ml-border)] space-y-3"
+          >
+            <h3 className="text-sm font-bold text-[var(--ml-text)]">
+              Add Facility / On-Call Emergency Number
+            </h3>
+            <input
+              type="text"
+              value={contactName}
+              onChange={(e) => setContactName(e.target.value)}
+              placeholder="Desk or Consultant Role (e.g., Paediatrics Registrar)"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--ml-bg)] border border-[var(--ml-border)] text-sm text-[var(--ml-text)]"
+            />
+            <input
+              type="text"
+              value={contactRole}
+              onChange={(e) => setContactRole(e.target.value)}
+              placeholder="Department / Hospital Wing"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--ml-bg)] border border-[var(--ml-border)] text-sm text-[var(--ml-text)]"
+            />
+            <input
+              type="tel"
+              value={contactPhone}
+              onChange={(e) => setContactPhone(e.target.value)}
+              placeholder="Phone number (e.g., +234 ...)"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--ml-bg)] border border-[var(--ml-border)] text-sm tabular-nums text-[var(--ml-text)]"
+            />
+            <button
+              type="submit"
+              className="w-full min-h-[44px] rounded-xl bg-[var(--ml-accent)] text-white text-xs font-semibold"
+            >
+              Add Emergency Contact
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {emergencyContacts.map((c) => (
+              <div
+                key={c.id}
+                className="p-4 rounded-2xl bg-[var(--ml-surface)] border border-[var(--ml-border)] space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-bold text-[var(--ml-text)]">{c.name}</div>
+                    <div className="text-xs text-[var(--ml-text-muted)]">{c.role}</div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Remove contact"
+                    onClick={() =>
+                      onSaveContacts(emergencyContacts.filter((item) => item.id !== c.id))
+                    }
+                    className="text-[var(--ml-text-muted)] hover:text-red-600 p-1"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="flex items-center justify-between pt-2 border-t border-[var(--ml-border)]">
+                  <span className="font-mono-tabular text-sm font-semibold text-[var(--ml-accent-strong)]">
+                    {c.phone}
+                  </span>
+                  <a
+                    href={`tel:${c.phone.replace(/\s+/g, '')}`}
+                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-red-600/10 text-red-700 dark:text-red-300 text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <PhoneCall className="w-3.5 h-3.5" />
+                    <span>Dial</span>
+                  </a>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
