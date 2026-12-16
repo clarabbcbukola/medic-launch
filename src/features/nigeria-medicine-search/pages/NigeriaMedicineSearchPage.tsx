@@ -1,4 +1,5 @@
 
+import { AdSlot } from "../../../features/advertising/AdSlot";
 import React, { useCallback, useEffect, useState } from 'react';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { firebaseApp } from '../../../lib/firebase';
@@ -604,9 +605,9 @@ useEffect(() => {
         </div>
       ) : (
         <div className="space-y-3">
-          {requests.map((request) => (
+          {requests.map((request, index) => (
+            <React.Fragment key={request.id}>
             <button
-              key={request.id}
               type="button"
               onClick={() => void openThread(request)}
               className="w-full p-5 rounded-3xl bg-white/90 dark:bg-slate-900/85 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800 hover:border-[#00A896] text-left space-y-2.5 shadow-sm ml-module-card"
@@ -657,8 +658,13 @@ useEffect(() => {
                 </span>
               </div>
             </button>
+            </React.Fragment>
           ))}
         </div>
+      )}
+
+      {!loading && !error && tab !== 'moderation' && (
+        <AdSlot placement="medicine-search" />
       )}
 
       <CreateRequestModal

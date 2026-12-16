@@ -9,7 +9,6 @@ import {
   Search,
   ShieldAlert,
 } from 'lucide-react';
-import { CLINICAL_FORMULARY } from '../data/formulary';
 import { DrugReferenceEntry, PaediatricDosingPreset } from '../types/medic';
 import { ClinicalImage } from './ClinicalImage';
 
@@ -25,6 +24,9 @@ const SUGGESTED_QUERIES = [
 ];
 
 interface MediSearchViewProps {
+  formularyEntries: DrugReferenceEntry[];
+  formularyLoading: boolean;
+  formularySource: 'live' | 'cache' | 'bundled';
   initialQuery?: string;
   initialDrugId?: string;
   savedDrugIds: string[];
@@ -34,6 +36,9 @@ interface MediSearchViewProps {
 }
 
 export const MediSearchView: React.FC<MediSearchViewProps> = ({
+  formularyEntries,
+  formularyLoading,
+  formularySource,
   initialQuery = '',
   initialDrugId,
   savedDrugIds,
@@ -43,7 +48,7 @@ export const MediSearchView: React.FC<MediSearchViewProps> = ({
 }) => {
   const [query, setQuery] = useState(initialQuery);
   const [selectedDrugId, setSelectedDrugId] = useState<string>(
-    initialDrugId || CLINICAL_FORMULARY[0].id
+    initialDrugId || formularyEntries[0]?.id || ''
   );
   const [activeTab, setActiveTab] = useState<DrugTab>('overview');
 
@@ -51,7 +56,7 @@ export const MediSearchView: React.FC<MediSearchViewProps> = ({
   const applySmartSearch = (rawText: string) => {
     setQuery(rawText);
     const lower = rawText.toLowerCase();
-    const matched = CLINICAL_FORMULARY.find(
+    const matched = formularyEntries.find(
       (d) =>
         lower.includes(d.genericName.toLowerCase().split(' ')[0]) ||
         d.nigerianBrandNames.some((b) => lower.includes(b.toLowerCase())) ||
@@ -88,10 +93,10 @@ export const MediSearchView: React.FC<MediSearchViewProps> = ({
 
   const matchingDrugs = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return CLINICAL_FORMULARY;
+    if (!q) return formularyEntries;
     const tokens = q.split(/\s+/).filter((t) => t.length > 2 && !['for', 'and', 'dosage', 'dose', 'daily', 'maximum', 'indications', 'contraindications', 'children', 'adults', 'paediatric'].includes(t));
-    if (tokens.length === 0) return CLINICAL_FORMULARY;
-    return CLINICAL_FORMULARY.filter((drug) => {
+    if (tokens.length === 0) return formularyEntries;
+    return formularyEntries.filter((drug) => {
       const haystack = [
         drug.genericName,
         ...drug.nigerianBrandNames,
@@ -103,17 +108,17 @@ export const MediSearchView: React.FC<MediSearchViewProps> = ({
         .toLowerCase();
       return tokens.some((tok) => haystack.includes(tok));
     });
-  }, [query]);
+  }, [query, formularyEntries]);
 
   const activeDrug = useMemo(() => {
     return (
-      CLINICAL_FORMULARY.find((d) => d.id === selectedDrugId) ||
+      formularyEntries.find((d) => d.id === selectedDrugId) ||
       matchingDrugs[0] ||
-      CLINICAL_FORMULARY[0]
+      formularyEntries[0]
     );
-  }, [selectedDrugId, matchingDrugs]);
+  }, [selectedDrugId, matchingDrugs, formularyEntries]);
 
-  const isSaved = savedDrugIds.includes(activeDrug.id);
+  const isSaved = Boolean(activeDrug && savedDrugIds.includes(activeDrug.id));
 
   return (
     <div className="space-y-6">
@@ -128,7 +133,7 @@ export const MediSearchView: React.FC<MediSearchViewProps> = ({
               Verified Nigerian Standard Treatment Guidelines, NEML & WHO Model Formulary reference
             </p>
             <div className="text-xs text-[var(--ml-text-muted)]">
-              {CLINICAL_FORMULARY.length} Local Entries · Offline Cached
+              {formularyEntries.length} Medicines · {formularyLoading ? 'Loading catalogue…' : formularySource === 'live' ? 'Live online' : formularySource === 'cache' ? 'Cached · Offline ready' : 'Bundled offline catalogue'}
             </div>
           </div>
 
@@ -217,7 +222,7 @@ export const MediSearchView: React.FC<MediSearchViewProps> = ({
           ) : (
             <div className="divide-y divide-[var(--ml-border)]">
               {matchingDrugs.map((drug) => {
-                const selected = drug.id === activeDrug.id;
+                const selected = drug.id === activeDrug?.id;
                 return (
                   <button
                     key={drug.id}
@@ -254,6 +259,8 @@ export const MediSearchView: React.FC<MediSearchViewProps> = ({
 
         {/* Right Detail: Smart 6-Tab Drug Information Page */}
         <article className="lg:col-span-8 rounded-3xl bg-[var(--ml-surface)] border border-[var(--ml-border)] shadow-sm overflow-hidden">
+          {activeDrug ? (
+          <>
           {/* Drug Header */}
           <div className="p-5 sm:p-6 border-b border-[var(--ml-border)] space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -606,6 +613,18 @@ export const MediSearchView: React.FC<MediSearchViewProps> = ({
               </div>
             )}
           </div>
+          </>
+          ) : (
+            <div className="p-6 text-center space-y-2">
+              <FileWarning className="w-8 h-8 mx-auto text-[var(--ml-text-muted)]" />
+              <p className="text-sm font-medium text-[var(--ml-text)]">
+                {formularyLoading ? 'Loading verified medicine catalogue…' : 'No medicine records are currently available.'}
+              </p>
+              <p className="text-xs text-[var(--ml-text-muted)]">
+                Medicine-specific dosage and safety information will appear when verified formulary records are available.
+              </p>
+            </div>
+          )}
         </article>
       </div>
     </div>

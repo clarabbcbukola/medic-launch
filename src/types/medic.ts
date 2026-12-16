@@ -67,6 +67,13 @@ export interface LauncherWidgetConfig {
   pageIndex: number;
 }
 
+export interface PhoneAppShortcut {
+  name: string;
+  packageName: string;
+  pageIndex: number;
+  icon?: string;
+}
+
 export interface LauncherSettings {
   themePresetId: string;
   appearanceMode: AppearanceMode;
@@ -83,6 +90,7 @@ export interface LauncherSettings {
   lowDataMode: boolean;
   showAndroidArchitectureNote: boolean;
   hiddenAppIds: string[];
+  phoneAppShortcuts: PhoneAppShortcut[];
   dockAppIds: string[];
   folders: AppFolder[];
   widgets: LauncherWidgetConfig[];

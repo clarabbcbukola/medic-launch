@@ -20,6 +20,9 @@ import { ThemesView } from './components/ThemesView';
 import { HealthcareDirectoryPage } from './features/healthcare-directory';
 import { NigeriaMedicineSearchPage } from './features/nigeria-medicine-search';
 import { AccountPage } from './components/account/AccountPage';
+import { useFormulary } from './hooks/useFormulary';
+
+import { useMedicAuth } from './contexts/AuthContext';
 
 import { THEME_PRESETS, WALLPAPERS } from './data/themes';
 
@@ -66,6 +69,13 @@ const FONT_STACKS: Record<
 };
 
 export function App() {
+  const { isAdmin, adminLoading } = useMedicAuth();
+  const {
+    entries: loadedFormularyEntries,
+    source: formularySource,
+    loading: formularyLoading,
+  } = useFormulary();
+  const formularyEntries = loadedFormularyEntries;
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [notificationRequestId, setNotificationRequestId] = useState<string | undefined>();
   const [notificationResponseId, setNotificationResponseId] = useState<string | undefined>();
@@ -388,6 +398,9 @@ export function App() {
           <MediSearchView
             initialQuery={searchInitQuery}
             initialDrugId={searchInitDrugId}
+            formularyEntries={formularyEntries}
+            formularyLoading={formularyLoading}
+            formularySource={formularySource}
             savedDrugIds={savedDrugIds}
             onToggleSaveDrug={handleToggleSaveDrug}
             onOpenPaedCalculatorWithPreset={(drug, preset) => {
@@ -407,12 +420,16 @@ export function App() {
           <CalculatorsView
             initialCalculatorId={calcInitId}
             presetInjection={presetInjection}
+            formularyEntries={formularyEntries}
             lowDataMode={settings.lowDataMode}
           />
         )}
 
         {activeTab === 'library' && (
           <LibraryView
+            isAdmin={isAdmin}
+            adminLoading={adminLoading}
+            formularyEntries={formularyEntries}
             savedDrugIds={savedDrugIds}
             onOpenDrug={(drugId) => {
               setSearchInitQuery('');

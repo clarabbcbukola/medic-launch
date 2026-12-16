@@ -576,6 +576,7 @@ export const DEFAULT_LAUNCHER_SETTINGS: LauncherSettings = {
   lowDataMode: false,
   showAndroidArchitectureNote: false,
   hiddenAppIds: [],
+  phoneAppShortcuts: [],
   dockAppIds: ['app-medi-search', 'app-paed-dose', 'app-notes', 'app-emergency'],
   folders: DEFAULT_FOLDERS,
   widgets: [

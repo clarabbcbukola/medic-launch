@@ -1,0 +1,19 @@
+
+{
+  "version": 1,
+  "campaigns": [
+    {
+      "id": "moye-lifeback-new-year-2027",
+      "advertiser": "Moye Lifeback Pharmacy",
+      "image": "./ads/moye-lifeback-new-year-2027.png",
+      "destinationUrl": "https://moyelifeback.ng",
+      "active": true,
+      "startDate": "2026-12-10",
+      "endDate": "2027-01-07",
+      "priority": 100,
+      "weight": 1,
+      "placement": "both",
+      "maxDailyImpressions": 5
+    }
+  ]
+}

@@ -30,6 +30,16 @@ import android.graphics.drawable.Drawable;
 import android.provider.Settings;
 import android.util.Base64;
 import android.widget.Toast;
+import android.view.Gravity;
+import android.widget.FrameLayout;
+import com.google.android.libraries.ads.mobile.sdk.MobileAds;
+import com.google.android.libraries.ads.mobile.sdk.initialization.InitializationConfig;
+import com.google.android.libraries.ads.mobile.sdk.banner.AdView;
+import com.google.android.libraries.ads.mobile.sdk.banner.AdSize;
+import com.google.android.libraries.ads.mobile.sdk.banner.BannerAd;
+import com.google.android.libraries.ads.mobile.sdk.banner.BannerAdRequest;
+import com.google.android.libraries.ads.mobile.sdk.common.AdLoadCallback;
+import com.google.android.libraries.ads.mobile.sdk.common.LoadAdError;
 import androidx.webkit.WebViewAssetLoader;
 import com.google.firebase.messaging.FirebaseMessaging;
 import org.json.JSONArray;
@@ -50,6 +60,20 @@ public class MainActivity extends Activity {
     private Intent pendingNotificationIntent;
     private static final int REQUEST_PICK_WALLPAPER = 4101;
     private String pendingWallpaperTarget = "home";
+
+    private FrameLayout rootLayout;
+    private FrameLayout adContainer;
+    private AdView adView;
+    private boolean adsSdkInitialized = false;
+    private boolean adBannerRequested = false;
+    private boolean adBannerLoadStarted = false;
+    private boolean adBannerLoaded = false;
+
+    private static final String ADMOB_APP_ID =
+            "ca-app-pub-5550516375657869~2731603830";
+    private static final String ADMOB_TEST_BANNER_UNIT_ID =
+            "ca-app-pub-3940256099942544/9214589741";
+
     private void deliverPendingNotification() {
     if (webView == null || !webViewPageLoaded || pendingNotificationIntent == null) {
         return;
@@ -194,9 +218,32 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public boolean isAndroid() {
-            return true;
-        }
+         public boolean isAndroid() {
+             return true;
+         }
+
+         @JavascriptInterface
+         public void showAdMobBanner() {
+             runOnUiThread(() -> {
+                 adBannerRequested = true;
+                 if (adsSdkInitialized) {
+                     if (adBannerLoaded) {
+                         showAdMobBannerView();
+                     } else {
+                         loadAdMobBannerIfNeeded();
+                     }
+                 }
+             });
+         }
+
+         @JavascriptInterface
+         public void hideAdMobBanner() {
+             runOnUiThread(() -> {
+                 adBannerRequested = false;
+                 hideAdMobBannerView();
+             });
+         }
+
 	        @JavascriptInterface
         public String getFcmToken() {
             return getSharedPreferences("medic_launch_fcm", MODE_PRIVATE)
@@ -326,6 +373,100 @@ public class MainActivity extends Activity {
 
     }
 
+    private void initializeAdMobSdk() {
+        new Thread(() -> {
+            try {
+                MobileAds.initialize(
+                        MainActivity.this,
+                        new InitializationConfig.Builder(ADMOB_APP_ID).build(),
+                        initializationStatus -> runOnUiThread(() -> {
+                            adsSdkInitialized = true;
+                            if (adBannerRequested) {
+                                loadAdMobBannerIfNeeded();
+                            }
+                        })
+                );
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        }, "MedicLaunch-AdMob-Init").start();
+    }
+
+    private void loadAdMobBannerIfNeeded() {
+        if (!adsSdkInitialized || !adBannerRequested || adBannerLoadStarted) {
+            return;
+        }
+
+        adBannerLoadStarted = true;
+
+        if (adView == null) {
+            adView = new AdView(this);
+            FrameLayout.LayoutParams adViewParams = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER
+            );
+            adContainer.addView(adView, adViewParams);
+        }
+
+        android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
+        int widthDp = Math.max(1, (int) (metrics.widthPixels / metrics.density));
+        AdSize adSize = AdSize.getLargeAnchoredAdaptiveBannerAdSize(this, widthDp);
+        BannerAdRequest adRequest =
+                new BannerAdRequest.Builder(ADMOB_TEST_BANNER_UNIT_ID, adSize).build();
+
+        adView.loadAd(adRequest, new AdLoadCallback<BannerAd>() {
+            @Override
+            public void onAdLoaded(BannerAd bannerAd) {
+                adBannerLoaded = true;
+                if (adBannerRequested) {
+                    showAdMobBannerView();
+                }
+            }
+
+            @Override
+            public void onAdFailedToLoad(LoadAdError adError) {
+                android.util.Log.w("MedicLaunchAds",
+                        "Test banner failed to load: " + adError);
+                adBannerLoaded = false;
+                adBannerLoadStarted = false;
+                hideAdMobBannerView();
+            }
+        });
+    }
+
+    private void showAdMobBannerView() {
+        if (!adBannerRequested || !adBannerLoaded || adContainer == null) {
+            return;
+        }
+
+        adContainer.setVisibility(View.VISIBLE);
+        adContainer.post(() -> {
+            if (!adBannerRequested || webView == null || adContainer == null) {
+                return;
+            }
+
+            int bannerHeight = adContainer.getMeasuredHeight();
+            FrameLayout.LayoutParams params =
+                    (FrameLayout.LayoutParams) webView.getLayoutParams();
+            params.bottomMargin = bannerHeight;
+            webView.setLayoutParams(params);
+        });
+    }
+
+    private void hideAdMobBannerView() {
+        if (adContainer != null) {
+            adContainer.setVisibility(View.GONE);
+        }
+
+        if (webView != null && webView.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams params =
+                    (FrameLayout.LayoutParams) webView.getLayoutParams();
+            params.bottomMargin = 0;
+            webView.setLayoutParams(params);
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -420,7 +561,27 @@ public void onPageFinished(WebView view, String url) {
 
         webView.setWebChromeClient(new WebChromeClient());
 
-        setContentView(webView);
+        rootLayout = new FrameLayout(this);
+
+        FrameLayout.LayoutParams webViewParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        );
+        rootLayout.addView(webView, webViewParams);
+
+        adContainer = new FrameLayout(this);
+        adContainer.setBackgroundColor(Color.WHITE);
+        adContainer.setVisibility(View.GONE);
+
+        FrameLayout.LayoutParams adContainerParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL
+        );
+        rootLayout.addView(adContainer, adContainerParams);
+
+        setContentView(rootLayout);
+        initializeAdMobSdk();
 
         webView.loadUrl(
                 "https://appassets.androidplatform.net/assets/www/index.html"
@@ -521,6 +682,14 @@ protected void onNewIntent(Intent intent) {
 
     @Override
     protected void onDestroy() {
+        if (adView != null) {
+            if (adView.getParent() instanceof android.view.ViewGroup) {
+                ((android.view.ViewGroup) adView.getParent()).removeView(adView);
+            }
+            adView.destroy();
+            adView = null;
+        }
+
         if (webView != null) {
             webView.destroy();
             webView = null;

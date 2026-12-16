@@ -5,7 +5,6 @@ import {
   CLINICAL_ABBREVIATIONS,
   calculateCkdEpi2021,
 } from '../data/calculators';
-import { CLINICAL_FORMULARY } from '../data/formulary';
 import { DrugReferenceEntry, PaediatricDosingPreset } from '../types/medic';
 import { ClinicalImage } from './ClinicalImage';
 
@@ -53,6 +52,7 @@ function getCalculatorVisual(id: string): { src: string; alt: string } {
 }
 
 interface CalculatorsViewProps {
+  formularyEntries: DrugReferenceEntry[];
   initialCalculatorId?: string;
   presetInjection?: {
     drug: DrugReferenceEntry;
@@ -63,10 +63,19 @@ interface CalculatorsViewProps {
 }
 
 export const CalculatorsView: React.FC<CalculatorsViewProps> = ({
+  formularyEntries,
   initialCalculatorId = 'paed-dose',
   presetInjection,
   lowDataMode = false,
 }) => {
+  const paediatricCalculatorEntries = formularyEntries.filter(
+    (drug) => drug.verificationStatus === 'verified' &&
+      drug.paediatricDosage.calculatorPresets.length > 0
+  );
+  const adultReferenceEntries = formularyEntries.filter(
+    (drug) => drug.verificationStatus === 'verified'
+  );
+
   const [activeId, setActiveId] = useState<string>(initialCalculatorId);
   const [catFilter, setCatFilter] = useState<string>('All');
 
@@ -99,8 +108,8 @@ export const CalculatorsView: React.FC<CalculatorsViewProps> = ({
   }, [presetInjection]);
 
   const selectedPaedDrug = useMemo(
-    () => CLINICAL_FORMULARY.find((d) => d.id === paedDrugId) || CLINICAL_FORMULARY[0],
-    [paedDrugId]
+    () => paediatricCalculatorEntries.find((d) => d.id === paedDrugId) || paediatricCalculatorEntries[0],
+    [paedDrugId, paediatricCalculatorEntries, formularyEntries]
   );
 
   const handleSelectPaedPreset = (preset: PaediatricDosingPreset) => {
@@ -115,8 +124,8 @@ export const CalculatorsView: React.FC<CalculatorsViewProps> = ({
   // 2. Adult Dose Reference State
   const [adultDrugId, setAdultDrugId] = useState<string>('amoxicillin');
   const selectedAdultDrug = useMemo(
-    () => CLINICAL_FORMULARY.find((d) => d.id === adultDrugId) || CLINICAL_FORMULARY[0],
-    [adultDrugId]
+    () => adultReferenceEntries.find((d) => d.id === adultDrugId) || adultReferenceEntries[0],
+    [adultDrugId, adultReferenceEntries, formularyEntries]
   );
 
   // 3. BMI & 4. BSA State
@@ -354,14 +363,14 @@ export const CalculatorsView: React.FC<CalculatorsViewProps> = ({
                     onChange={(e) => {
                       const nextId = e.target.value;
                       setPaedDrugId(nextId);
-                      const d = CLINICAL_FORMULARY.find((item) => item.id === nextId);
+                      const d = paediatricCalculatorEntries.find((item) => item.id === nextId);
                       if (d && d.paediatricDosage.calculatorPresets[0]) {
                         handleSelectPaedPreset(d.paediatricDosage.calculatorPresets[0]);
                       }
                     }}
                     className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--ml-bg)] border border-[var(--ml-border)] text-sm text-[var(--ml-text)]"
                   >
-                    {CLINICAL_FORMULARY.map((d) => (
+                    {paediatricCalculatorEntries.map((d) => (
                       <option key={d.id} value={d.id}>
                         {d.genericName}
                       </option>
@@ -398,7 +407,15 @@ export const CalculatorsView: React.FC<CalculatorsViewProps> = ({
                 </div>
               </div>
 
-              {selectedPaedDrug.verificationStatus !== 'verified' ? (
+              {!selectedPaedDrug ? (
+                <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-600/30 flex items-start gap-3 text-xs text-[var(--ml-text)]">
+                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+                  <div>
+                    <strong>No verified paediatric medicine available.</strong>
+                    No medicine-specific paediatric calculation can be displayed until verified formulary records are available.
+                  </div>
+                </div>
+              ) : selectedPaedDrug.verificationStatus !== 'verified' ? (
                 <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-600/30 flex items-start gap-3 text-xs text-[var(--ml-text)]">
                   <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
                   <div>
@@ -539,7 +556,7 @@ export const CalculatorsView: React.FC<CalculatorsViewProps> = ({
                   onChange={(e) => setAdultDrugId(e.target.value)}
                   className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--ml-bg)] border border-[var(--ml-border)] text-sm text-[var(--ml-text)]"
                 >
-                  {CLINICAL_FORMULARY.map((d) => (
+                  {adultReferenceEntries.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.genericName}
                     </option>
@@ -547,6 +564,7 @@ export const CalculatorsView: React.FC<CalculatorsViewProps> = ({
                 </select>
               </label>
 
+              {selectedAdultDrug ? (
               <div className="p-5 rounded-2xl bg-[var(--ml-bg)] border border-[var(--ml-border)] space-y-3 text-sm">
                 <div>
                   <div className="text-xs text-[var(--ml-text-muted)]">Standard Adult Regimen</div>
@@ -571,6 +589,15 @@ export const CalculatorsView: React.FC<CalculatorsViewProps> = ({
                   Renal Note: {selectedAdultDrug.safety.renalAdjustment}
                 </div>
               </div>
+              ) : (
+                <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-600/30 flex items-start gap-3 text-xs text-[var(--ml-text)]">
+                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+                  <div>
+                    <strong>No verified adult medicine available.</strong>
+                    No adult dosage reference can be displayed until verified formulary records are available.
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

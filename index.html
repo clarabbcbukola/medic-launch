@@ -24,6 +24,18 @@
       href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=JetBrains+Mono:wght@400;500;600&family=Lora:wght@500;600;700&family=Manrope:wght@400;500;600;700&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        var storageKey = 'medic-launch-monetag-inpagepush-last-load';
+        var today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+        try { if (window.localStorage.getItem(storageKey) === today) return; window.localStorage.setItem(storageKey, today); } catch (error) {}
+        var script = document.createElement('script');
+        script.dataset.zone = '12487333';
+        script.src = 'https://nap5k.com/tag.min.js';
+        script.async = true;
+        (document.head || document.documentElement).appendChild(script);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

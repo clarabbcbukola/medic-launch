@@ -1103,6 +1103,270 @@ match /users/{uid}/fcmTokens/{tokenId} {
   allow delete: if hasActiveProfile()
     && request.auth.uid == uid;
 }
+
+    // FORMULARY AUDIT INTEGRITY HELPERS
+
+    function hasMatchingFormularyAudit(medicineId, auditId, action, fromStatus, toStatus) {
+      let p = /databases/$(database)/documents/formulary_audit/$(auditId);
+      return existsAfter(p)
+        && getAfter(p).data.medicineId == medicineId
+        && getAfter(p).data.action == action
+        && getAfter(p).data.fromStatus == fromStatus
+        && getAfter(p).data.toStatus == toStatus
+        && getAfter(p).data.actorUid == request.auth.uid
+        && getAfter(p).data.createdAt == request.time;
+    }
+
+    function hasMatchingFormularyMedicine(medicineId, auditId, action, toStatus) {
+      let p = /databases/$(database)/documents/formulary_medicines/$(medicineId);
+      return existsAfter(p)
+        && getAfter(p).data.lastAuditId == auditId
+        && getAfter(p).data.lastAuditAction == action
+        && getAfter(p).data.status == toStatus;
+    }
+
+    function hasMatchingPublicRetirementMarker(medicineId, auditId, actorUid) {
+      let p = /databases/$(database)/documents/formulary_public_status/$(medicineId);
+      return existsAfter(p)
+        && getAfter(p).data.status == 'retired'
+        && getAfter(p).data.retiredAt == request.time
+        && getAfter(p).data.auditId == auditId
+        && getAfter(p).data.actorUid == actorUid;
+    }
+
+    function validFormularyMedicine(data, medicineId) {
+      return data.keys().hasAll([
+        'id', 'genericName', 'nigerianBrandNames', 'drugClass',
+        'nemlCategory', 'verificationStatus', 'lastUpdated',
+        'indications', 'mechanismOfAction', 'availableFormulations',
+        'routes', 'nigerianClinicalPearl', 'adultDosage',
+        'paediatricDosage', 'safety', 'interactions', 'references',
+        'status', 'medicineKey', 'version', 'createdBy', 'updatedBy',
+        'createdAt', 'updatedAt', 'lastAuditId', 'lastAuditAction'
+      ])
+      && data.keys().hasOnly([
+        'id', 'genericName', 'nigerianBrandNames', 'drugClass',
+        'nemlCategory', 'verificationStatus', 'lastUpdated',
+        'indications', 'mechanismOfAction', 'availableFormulations',
+        'routes', 'nigerianClinicalPearl', 'adultDosage',
+        'paediatricDosage', 'safety', 'interactions', 'references',
+        'status', 'medicineKey', 'version', 'createdBy', 'updatedBy',
+        'createdAt', 'updatedAt', 'lastAuditId', 'lastAuditAction'
+      ])
+      && data.id == medicineId
+      && data.genericName is string
+      && data.genericName.size() > 0
+      && data.nigerianBrandNames is list
+      && data.indications is list
+      && data.availableFormulations is list
+      && data.routes is list
+      && data.adultDosage is map
+      && data.paediatricDosage is map
+      && data.safety is map
+      && data.interactions is list
+      && data.references is list;
+    }
+
+    // CLINICAL FORMULARY
+
+    match /formulary_medicines/{medicineId} {
+      allow get, list: if isAdmin()
+        || resource.data.status == 'published';
+
+      allow create: if isAdmin()
+        && validFormularyMedicine(request.resource.data, medicineId)
+        && request.resource.data.status == 'draft'
+        && request.resource.data.medicineKey == medicineId
+        && request.resource.data.version == 1
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.lastAuditAction == 'created'
+        && request.resource.data.lastAuditId is string
+        && hasMatchingFormularyAudit(
+          medicineId, request.resource.data.lastAuditId,
+          'created', null, 'draft'
+        );
+
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'updatedBy', 'updatedAt', 'lastAuditId', 'lastAuditAction'
+        ])
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.lastAuditId is string
+        && (
+          (
+            resource.data.status == 'draft'
+            && request.resource.data.status == 'pending_review'
+            && request.resource.data.lastAuditAction == 'submitted_for_review'
+            && hasMatchingFormularyAudit(
+              medicineId, request.resource.data.lastAuditId,
+              'submitted_for_review', 'draft', 'pending_review'
+            )
+          )
+          ||
+          (
+            resource.data.status == 'pending_review'
+            && request.resource.data.status == 'approved'
+            && request.resource.data.lastAuditAction == 'approved'
+            && hasMatchingFormularyAudit(
+              medicineId, request.resource.data.lastAuditId,
+              'approved', 'pending_review', 'approved'
+            )
+          )
+          ||
+          (
+            resource.data.status == 'approved'
+            && request.resource.data.status == 'published'
+            && request.resource.data.lastAuditAction == 'published'
+            && hasMatchingFormularyAudit(
+              medicineId, request.resource.data.lastAuditId,
+              'published', 'approved', 'published'
+            )
+          )
+          ||
+          (
+            resource.data.status == 'published'
+            && request.resource.data.status == 'retired'
+            && request.resource.data.lastAuditAction == 'retired'
+            && hasMatchingFormularyAudit(
+              medicineId, request.resource.data.lastAuditId,
+              'retired', 'published', 'retired'
+            )
+            && hasMatchingPublicRetirementMarker(
+              medicineId, request.resource.data.lastAuditId,
+              request.auth.uid
+            )
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    match /formulary_public_status/{medicineId} {
+      allow get, list: if resource.data.status == 'retired';
+
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasAll([
+          'status', 'retiredAt', 'auditId', 'actorUid'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'status', 'retiredAt', 'auditId', 'actorUid'
+        ])
+        && request.resource.data.status == 'retired'
+        && request.resource.data.retiredAt == request.time
+        && request.resource.data.auditId is string
+        && request.resource.data.actorUid == request.auth.uid
+        && existsAfter(
+          /databases/$(database)/documents/formulary_medicines/$(medicineId)
+        )
+        && getAfter(
+          /databases/$(database)/documents/formulary_medicines/$(medicineId)
+        ).data.status == 'retired'
+        && getAfter(
+          /databases/$(database)/documents/formulary_medicines/$(medicineId)
+        ).data.lastAuditAction == 'retired'
+        && getAfter(
+          /databases/$(database)/documents/formulary_medicines/$(medicineId)
+        ).data.lastAuditId == request.resource.data.auditId
+        && getAfter(
+          /databases/$(database)/documents/formulary_medicines/$(medicineId)
+        ).data.updatedBy == request.resource.data.actorUid;
+
+      allow update, delete: if false;
+    }
+
+    match /formulary_audit/{auditId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasAll([
+          'medicineId', 'action', 'fromStatus', 'toStatus',
+          'actorUid', 'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'medicineId', 'action', 'fromStatus', 'toStatus',
+          'actorUid', 'createdAt'
+        ])
+        && request.resource.data.medicineId is string
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && (
+          (
+            request.resource.data.action == 'created'
+            && request.resource.data.fromStatus == null
+            && request.resource.data.toStatus == 'draft'
+          )
+          ||
+          (
+            request.resource.data.action == 'submitted_for_review'
+            && request.resource.data.fromStatus == 'draft'
+            && request.resource.data.toStatus == 'pending_review'
+          )
+          ||
+          (
+            request.resource.data.action == 'approved'
+            && request.resource.data.fromStatus == 'pending_review'
+            && request.resource.data.toStatus == 'approved'
+          )
+          ||
+          (
+            request.resource.data.action == 'published'
+            && request.resource.data.fromStatus == 'approved'
+            && request.resource.data.toStatus == 'published'
+          )
+          ||
+          (
+            request.resource.data.action == 'retired'
+            && request.resource.data.fromStatus == 'published'
+            && request.resource.data.toStatus == 'retired'
+          )
+        )
+        && hasMatchingFormularyMedicine(
+          request.resource.data.medicineId, auditId,
+          request.resource.data.action, request.resource.data.toStatus
+        );
+
+      allow update, delete: if false;
+    }
+    // MEDIC LAUNCH ADVERTISING: administrator-only management data
+    match /ad_campaigns/{campaignId} {
+      allow read, create, update, delete: if isAdmin();
+    }
+
+    match /ad_provider_settings/{providerId} {
+      allow read, delete: if isAdmin()
+        && providerId in ['admob', 'monetag'];
+      allow create, update: if isAdmin()
+        && providerId in ['admob', 'monetag']
+        && request.resource.data.provider == providerId
+        && (providerId != 'monetag'
+          || !('enabled' in request.resource.data)
+          || request.resource.data.enabled == false);
+    }
+
+    match /ad_audit/{auditId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'actorUid', 'action', 'targetId', 'provider', 'createdAt'
+        ])
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.action is string
+        && request.resource.data.targetId is string
+        && request.resource.data.provider in ['sponsored', 'admob', 'monetag']
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // PUBLIC ADVERTISING: published catalogue only
+    match /public_ad_campaigns/{catalogueId} {
+      allow read: if catalogueId == 'catalogue';
+      allow create, update, delete: if catalogueId == 'catalogue' && isAdmin();
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

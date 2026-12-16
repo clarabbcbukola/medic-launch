@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BookmarkCheck,
   BookOpenCheck,
@@ -10,11 +10,21 @@ import {
   Trash2,
   WifiOff,
 } from 'lucide-react';
-import { CLINICAL_FORMULARY, NSTG_OFFLINE_PROTOCOLS } from '../data/formulary';
-import { ClinicalNote, EmergencyContact, LauncherSettings } from '../types/medic';
+import { NSTG_OFFLINE_PROTOCOLS } from '../data/formulary';
+import { ClinicalNote, EmergencyContact, LauncherSettings, DrugReferenceEntry } from '../types/medic';
 import { ClinicalImage } from './ClinicalImage';
+import AdsManager from "../features/advertising/AdsManager";
+import {
+  createFormularyDraft,
+  listAdminFormulary,
+  transitionFormularyRecord,
+  type AdminFormularyRecord,
+} from '../services/formularyService';
 
 interface LibraryViewProps {
+  isAdmin: boolean;
+  adminLoading: boolean;
+  formularyEntries: DrugReferenceEntry[];
   savedDrugIds: string[];
   onOpenDrug: (drugId: string) => void;
   onRemoveSavedDrug: (drugId: string) => void;
@@ -27,6 +37,9 @@ interface LibraryViewProps {
 }
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
+  isAdmin,
+  adminLoading,
+  formularyEntries,
   savedDrugIds,
   onOpenDrug,
   onRemoveSavedDrug,
@@ -37,7 +50,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   settings,
   onUpdateSettings,
 }) => {
-  const [section, setSection] = useState<'drugs' | 'protocols' | 'notes' | 'contacts'>('drugs');
+  const [section, setSection] = useState<'drugs' | 'protocols' | 'notes' | 'contacts' | 'formulary' | 'ads'>('drugs');
   const [noteTitle, setNoteTitle] = useState('');
   const [noteCategory, setNoteCategory] = useState('Ward Protocol');
   const [noteBody, setNoteBody] = useState('');
@@ -46,7 +59,135 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [contactRole, setContactRole] = useState('');
   const [contactPhone, setContactPhone] = useState('');
 
-  const savedDrugs = CLINICAL_FORMULARY.filter((d) => savedDrugIds.includes(d.id));
+  const savedDrugs = formularyEntries.filter((d) => savedDrugIds.includes(d.id));
+  const [adminRecords, setAdminRecords] = useState<AdminFormularyRecord[]>([]);
+  const [adminBusy, setAdminBusy] = useState(false);
+  const [adminError, setAdminError] = useState('');
+  const [draftJson, setDraftJson] = useState('');
+  const [importReport, setImportReport] = useState('');
+
+  const refreshAdminRecords = async () => {
+    setAdminBusy(true);
+    setAdminError('');
+    try {
+      setAdminRecords(await listAdminFormulary());
+    } catch (error) {
+      setAdminError(error instanceof Error ? error.message : 'Unable to load formulary records.');
+    } finally {
+      setAdminBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (section === 'formulary' && isAdmin && !adminLoading) {
+      void refreshAdminRecords();
+    }
+  }, [section, isAdmin, adminLoading]);
+
+  const handleCreateDraft = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminBusy(true);
+    setAdminError('');
+    try {
+      const parsed: unknown = JSON.parse(draftJson);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Paste one complete medicine record as a JSON object.');
+      }
+      await createFormularyDraft(parsed as DrugReferenceEntry);
+      setDraftJson('');
+      await refreshAdminRecords();
+    } catch (error) {
+      setAdminError(error instanceof Error ? error.message : 'Unable to create draft.');
+    } finally {
+      setAdminBusy(false);
+    }
+  };
+
+  const handleImportJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+
+    setAdminBusy(true);
+    setAdminError('');
+    setImportReport('');
+
+    try {
+      const parsed: unknown = JSON.parse(await file.text());
+      let records: unknown[];
+
+      if (Array.isArray(parsed)) {
+        records = parsed;
+      } else if (
+        parsed &&
+        typeof parsed === 'object' &&
+        Array.isArray((parsed as { medicines?: unknown }).medicines)
+      ) {
+        records = (parsed as { medicines: unknown[] }).medicines;
+      } else {
+        throw new Error('The JSON must be an array of medicine records or an object containing a medicines array.');
+      }
+
+      if (records.length === 0) {
+        throw new Error('The JSON file contains no medicine records.');
+      }
+      if (records.length > 100) {
+        throw new Error('Please import no more than 100 records per file.');
+      }
+
+      let imported = 0;
+      const failures: string[] = [];
+
+      for (let i = 0; i < records.length; i++) {
+        const item = records[i];
+        const label =
+          item && typeof item === 'object' && 'genericName' in item
+            ? String((item as { genericName?: unknown }).genericName ?? 'Unnamed medicine')
+            : 'Invalid medicine record';
+
+        try {
+          await createFormularyDraft(item as DrugReferenceEntry);
+          imported++;
+        } catch (error) {
+          failures.push(
+            `${i + 1}. ${label}: ${
+              error instanceof Error ? error.message : 'Import failed.'
+            }`
+          );
+        }
+      }
+
+      setImportReport(
+        `Import finished: ${imported} of ${records.length} records saved as drafts.` +
+        (failures.length ? '\n\nNot imported:\n' + failures.join('\n') : '')
+      );
+
+      await refreshAdminRecords();
+    } catch (error) {
+      setAdminError(
+        error instanceof Error ? error.message : 'Unable to import this JSON file.'
+      );
+    } finally {
+      setAdminBusy(false);
+      input.value = '';
+    }
+  };
+
+  const handleFormularyAction = async (
+    id: string,
+    action: 'submit' | 'approve' | 'publish' | 'retire'
+  ) => {
+    setAdminBusy(true);
+    setAdminError('');
+    try {
+      await transitionFormularyRecord(id, action);
+      await refreshAdminRecords();
+    } catch (error) {
+      setAdminError(error instanceof Error ? error.message : 'The formulary action failed.');
+    } finally {
+      setAdminBusy(false);
+    }
+  };
 
   const handleAddNote = (e: React.FormEvent) => {
     e.preventDefault();
@@ -129,6 +270,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               { id: 'protocols', label: `NSTG Protocols (${NSTG_OFFLINE_PROTOCOLS.length})` },
               { id: 'notes', label: `Clinical Notes (${notes.length})` },
               { id: 'contacts', label: `Emergency Contacts (${emergencyContacts.length})` },
+              ...(!adminLoading && isAdmin ? [{ id: 'formulary' as const, label: 'Manage Formulary' }, { id: 'ads' as const, label: 'Manage Ads' }] : []),
             ] as const
           ).map((tab) => (
             <button
@@ -146,6 +288,120 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           ))}
         </div>
       </section>
+
+      {/* Administrator-only advertising management */}
+      {section === 'ads' && isAdmin && !adminLoading && <AdsManager />}
+
+      {/* Administrator-only formulary management */}
+      {section === 'formulary' && isAdmin && !adminLoading && (
+        <section className="space-y-5">
+          <div className="p-5 rounded-3xl bg-[var(--ml-surface)] border border-[var(--ml-border)] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-[var(--ml-text)]">Manage Clinical Formulary</h2>
+                <p className="text-sm text-[var(--ml-text-muted)]">
+                  Create drafts, submit them for review, approve and publish. Every workflow action creates an audit entry.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={adminBusy}
+                onClick={() => void refreshAdminRecords()}
+                className="min-h-[40px] px-4 rounded-xl border border-[var(--ml-border)] text-xs font-semibold text-[var(--ml-text)] disabled:opacity-50"
+              >
+                Refresh records
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateDraft} className="space-y-3 border-t border-[var(--ml-border)] pt-4">
+              <label className="block text-sm font-semibold text-[var(--ml-text)]">
+                Create a medicine draft from JSON
+              </label>
+              <textarea
+                value={draftJson}
+                onChange={(e) => setDraftJson(e.target.value)}
+                rows={8}
+                spellCheck={false}
+                placeholder={'Paste one complete DrugReferenceEntry JSON object here'}
+                className="w-full p-3 rounded-xl bg-[var(--ml-bg)] border border-[var(--ml-border)] text-xs font-mono text-[var(--ml-text)]"
+              />
+              <button
+                type="submit"
+                disabled={adminBusy || !draftJson.trim()}
+                className="min-h-[42px] px-5 rounded-xl bg-[var(--ml-accent)] text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {adminBusy ? 'Please wait…' : 'Save as Draft'}
+              </button>
+            </form>
+
+            <div className="space-y-2 border-t border-[var(--ml-border)] pt-4">
+              <label className="block text-sm font-semibold text-[var(--ml-text)]">
+                Bulk import medicine records from JSON
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportJsonFile}
+                  disabled={adminBusy}
+                  className="block w-full mt-2 text-xs text-[var(--ml-text)]"
+                />
+              </label>
+              <p className="text-xs text-[var(--ml-text-muted)]">
+                Select a JSON array of medicine records, or an object containing a medicines array.
+                Maximum 100 records per file. Every valid record is saved as a draft and must still
+                pass the normal review and approval workflow.
+              </p>
+              {importReport && (
+                <pre className="whitespace-pre-wrap break-words p-3 rounded-xl bg-[var(--ml-bg)] border border-[var(--ml-border)] text-xs text-[var(--ml-text)]">
+                  {importReport}
+                </pre>
+              )}
+            </div>
+
+            {adminError && (
+              <p role="alert" className="p-3 rounded-xl bg-red-500/10 text-red-700 dark:text-red-300 text-sm">
+                {adminError}
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <h3 className="text-base font-bold text-[var(--ml-text)]">
+              Formulary records ({adminRecords.length})
+            </h3>
+            {adminRecords.length === 0 ? (
+              <div className="p-6 rounded-2xl bg-[var(--ml-surface)] border border-[var(--ml-border)] text-sm text-[var(--ml-text-muted)]">
+                {adminBusy ? 'Loading records…' : 'No online formulary records found, or access is awaiting Firestore rules.'}
+              </div>
+            ) : adminRecords.map((record) => (
+              <article key={record.id} className="p-4 rounded-2xl bg-[var(--ml-surface)] border border-[var(--ml-border)] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="font-bold text-sm text-[var(--ml-text)]">{record.genericName}</h4>
+                    <p className="text-xs text-[var(--ml-text-muted)]">ID: {record.id} · Version {record.version ?? 1}</p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-lg bg-[var(--ml-surface-muted)] text-xs font-semibold text-[var(--ml-text)]">
+                    {record.status}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {record.status === 'draft' && (
+                    <button type="button" disabled={adminBusy} onClick={() => void handleFormularyAction(record.id, 'submit')} className="px-3 py-2 rounded-lg bg-[var(--ml-surface-muted)] text-xs font-semibold text-[var(--ml-text)] disabled:opacity-50">Submit for review</button>
+                  )}
+                  {record.status === 'pending_review' && (
+                    <button type="button" disabled={adminBusy} onClick={() => void handleFormularyAction(record.id, 'approve')} className="px-3 py-2 rounded-lg bg-[var(--ml-surface-muted)] text-xs font-semibold text-[var(--ml-text)] disabled:opacity-50">Approve</button>
+                  )}
+                  {record.status === 'approved' && (
+                    <button type="button" disabled={adminBusy} onClick={() => void handleFormularyAction(record.id, 'publish')} className="px-3 py-2 rounded-lg bg-[var(--ml-accent)] text-xs font-semibold text-white disabled:opacity-50">Publish</button>
+                  )}
+                  {record.status === 'published' && (
+                    <button type="button" disabled={adminBusy} onClick={() => void handleFormularyAction(record.id, 'retire')} className="px-3 py-2 rounded-lg bg-red-600/10 text-xs font-semibold text-red-700 dark:text-red-300 disabled:opacity-50">Retire</button>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Section 1: Saved Drugs */}
       {section === 'drugs' && (

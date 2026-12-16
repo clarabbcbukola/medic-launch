@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -29,6 +29,7 @@ import {
 import { AppIconTile } from './AppIconTile';
 import { ClinicalImage } from './ClinicalImage';
 import { EmergencyPage } from '../features/emergency';
+import { AdSlot } from '../features/advertising/AdSlot';
 
 
 interface MedicAndroidApp {
@@ -163,6 +164,34 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
   const [tipIndex, setTipIndex] = useState(0);
   const [newFolderName, setNewFolderName] = useState('');
   const [creatingFolder, setCreatingFolder] = useState(false);
+  const [drawerSelectionMode, setDrawerSelectionMode] = useState(false);
+  const [appActionMenu, setAppActionMenu] = useState<{ kind: string; app: MedicAndroidApp | LauncherAppItem } | null>(null);
+
+  const appLongPressTimer = useRef<number | null>(null);
+  const appLongPressTriggered = useRef(false);
+
+  const cancelAppLongPress = () => {
+    if (appLongPressTimer.current !== null) {
+      window.clearTimeout(appLongPressTimer.current);
+      appLongPressTimer.current = null;
+    }
+  };
+
+  const startAppLongPress = (kind: 'phone' | 'medic', app: MedicAndroidApp | LauncherAppItem) => {
+    cancelAppLongPress();
+    appLongPressTriggered.current = false;
+    appLongPressTimer.current = window.setTimeout(() => {
+      appLongPressTriggered.current = true;
+      setAppActionMenu({ kind, app });
+      appLongPressTimer.current = null;
+    }, 550);
+  };
+
+  const consumeAppLongPress = () => {
+    if (!appLongPressTriggered.current) return false;
+    appLongPressTriggered.current = false;
+    return true;
+  };
 
   // Touch swipe state for launcher navigation
   const [touchStartX, setTouchStartX] = useState<number | null>(null);
@@ -332,6 +361,16 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
     });
   };
 
+  const addPhoneAppShortcut = (app: MedicAndroidApp) => {
+    const shortcuts = settings.phoneAppShortcuts ?? [];
+    if (shortcuts.some((item) => item.packageName === app.packageName)) return;
+    onUpdateSettings({ ...settings, phoneAppShortcuts: [...shortcuts, { name: app.name, packageName: app.packageName, pageIndex: activePage, icon: app.icon }] });
+  };
+
+  const removePhoneAppShortcut = (packageName: string) => {
+    onUpdateSettings({ ...settings, phoneAppShortcuts: (settings.phoneAppShortcuts ?? []).filter((item) => item.packageName !== packageName) });
+  };
+
   const handleCreateFolder = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newFolderName.trim();
@@ -429,7 +468,7 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
     >
       {isAndroidLauncher ? (
         !drawerOpen && !widgetsOpen && !dashboardOpen && !emergencyOpen ? (
-        <div className="min-h-[100dvh] w-full flex flex-col justify-between px-4 pt-10 pb-8 text-white ml-home-stage">
+        <div className="min-h-[100dvh] w-full flex flex-col justify-between px-4 pt-5 pb-4 text-white ml-home-stage">
           <div className="flex items-center justify-between">
             <img src={import.meta.env.BASE_URL + "medic-launch-logo.png"} alt="Medic Launch - Search, Learn, Care" className="h-12 w-auto max-w-[180px] object-contain drop-shadow-lg" />
             <div className="flex items-center gap-2">
@@ -442,7 +481,7 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
             </div>
           </div>
 
-          <div className="mt-10 mb-7 text-center">
+          <div className="mt-4 mb-3 text-center">
             <div className="text-7xl sm:text-8xl font-light tracking-tight tabular-nums drop-shadow-lg">
               {formattedTime}
               <span className="text-2xl align-top ml-1 text-white/70">{formattedSeconds}</span>
@@ -451,7 +490,7 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
           </div>
 
           {isWidgetEnabled('widget-search') && (
-            <form onSubmit={handleQuickSearchSubmit} className="mb-8 flex items-center gap-3 rounded-full border border-white/25 bg-black/25 backdrop-blur-2xl px-4 py-3 shadow-lg">
+            <form onSubmit={handleQuickSearchSubmit} className="mb-4 flex items-center gap-3 rounded-full border border-white/25 bg-black/25 backdrop-blur-2xl px-4 py-3 shadow-lg">
               <Search className="w-5 h-5 text-white/80 shrink-0" />
               <input type="text" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder="Search medicines and clinical tools" aria-label="Medi Search" className="min-w-0 flex-1 bg-transparent text-sm text-white placeholder:text-white/65 outline-none" />
               <button type="submit" className="text-xs font-semibold text-white">Search</button>
@@ -463,6 +502,7 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
               <button type="button" onClick={() => setCreatingFolder((v) => !v)} className="rounded-xl bg-white/15 border border-white/20 px-3 py-2 text-xs">
                 <FolderPlus className="inline w-4 h-4 mr-1" /> New folder
               </button>
+              <button type="button" onClick={() => { setDrawerSelectionMode(true); setDrawerCategory('all'); setDrawerQuery(''); setDrawerOpen(true); }} className="rounded-xl bg-white/15 border border-white/20 px-3 py-2 text-xs"><Plus className="inline w-4 h-4 mr-1" /> Add apps</button>
               <button type="button" onClick={() => onNavigateTab('themes')} className="rounded-xl bg-white/15 border border-white/20 px-3 py-2 text-xs">Customize</button>
             </div>
           )}
@@ -474,7 +514,7 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
             </form>
           )}
 
-          <div className={`grid ${gridColsClass} gap-x-2 gap-y-7 flex-1 content-center ml-home-icon-grid`}>
+          <div className={`grid ${gridColsClass} gap-x-2 gap-y-4 flex-1 content-center ml-home-icon-grid`}>
             {pageFolders.map((folder) => {
               const folderApps = DEFAULT_APPS.filter((a) => folder.appIds.includes(a.id)).slice(0, 4);
               return (
@@ -493,9 +533,18 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
                 <span className="max-w-full truncate text-xs font-medium text-white drop-shadow">{app.shortLabel}</span>
               </button>
             ))}
+            {(settings.phoneAppShortcuts ?? []).filter((shortcut) => shortcut.pageIndex === activePage).map((shortcut) => (
+              <button key={shortcut.packageName} type="button" onClick={() => { if (editMode) { removePhoneAppShortcut(shortcut.packageName); return; } window.MedicLauncher?.launchApp(shortcut.packageName); }} className="relative flex flex-col items-center gap-2">
+                {(shortcut.icon || phoneApps.find((app) => app.packageName === shortcut.packageName)?.icon) ? (<img src={shortcut.icon || phoneApps.find((app) => app.packageName === shortcut.packageName)?.icon} alt="" className="h-14 w-14 rounded-2xl object-contain shadow-sm" />) : (<div className="w-14 h-14 rounded-2xl border border-white/30 bg-white/20 backdrop-blur-xl flex items-center justify-center"><Grid className="w-7 h-7 text-white" /></div>)}
+                {editMode && <span className="absolute -top-1 right-2 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center"><X className="w-3 h-3" /></span>}
+                <span className="max-w-full truncate text-xs font-medium text-white drop-shadow">{shortcut.name}</span>
+              </button>
+            ))}
           </div>
 
-          <div className="flex justify-center items-center gap-3 my-5">
+          <AdSlot placement="home" />
+
+          <div className="flex justify-center items-center gap-3 my-3">
             <button type="button" onClick={() => setActivePage(0)} aria-label="Home page one" className={`h-2 rounded-full transition-all ${activePage === 0 ? 'w-7 bg-white' : 'w-2 bg-white/45'}`} />
             <button type="button" onClick={() => setActivePage(1)} aria-label="Home page two" className={`h-2 rounded-full transition-all ${activePage === 1 ? 'w-7 bg-white' : 'w-2 bg-white/45'}`} />
           </div>
@@ -510,7 +559,7 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
               ))}
             </div>
           </div>
-          <div className="text-center text-[10px] text-white/60 mt-4">Swipe left for widgets ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· Swipe right for apps</div>
+          <div className="text-center text-[10px] text-white/60 mt-2">Swipe left for widgets ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· Swipe right for apps</div>
               </div>
         ) : null
       ) : (
@@ -552,6 +601,8 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
           </button>
         </div>
       </div>
+
+      <AdSlot placement="home" />
 
       {/* Edit Mode Customization Bar */}
       {editMode && (
@@ -1223,7 +1274,7 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
       {drawerOpen && (
         <div
           className={`fixed inset-0 z-50 flex items-stretch justify-stretch ${isAndroidLauncher ? "bg-black/25 backdrop-blur-xl" : "bg-[var(--ml-bg)]"} ml-screen-enter-up`}
-          onClick={() => setDrawerOpen(false)}
+          onClick={() => { setDrawerOpen(false); setDrawerSelectionMode(false); setAppActionMenu(null); }}
         >
           <div
             className={`w-full h-[100dvh] max-h-[100dvh] flex flex-col rounded-none border-0 shadow-none overflow-hidden ${isAndroidLauncher ? "bg-transparent text-white" : "bg-[var(--ml-bg)]"}`}
@@ -1243,6 +1294,8 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
                   type="button"
                   onClick={() => {
                     setDrawerOpen(false);
+                    setDrawerSelectionMode(false);
+                    setAppActionMenu(null);
                     onOpenAccount();
                   }}
                   aria-label="Open account"
@@ -1257,7 +1310,7 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setDrawerOpen(false)}
+                  onClick={() => { setDrawerOpen(false); setDrawerSelectionMode(false); setAppActionMenu(null); }}
                   className={`w-10 h-10 rounded-xl flex items-center justify-center ${isAndroidLauncher ? "hover:bg-white/15 text-white/80" : "hover:bg-[var(--ml-surface-muted)] text-[var(--ml-text-muted)]"}`}
                 >
                   <X className="w-5 h-5" />
@@ -1315,7 +1368,20 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
                       <button
                         key={app.packageName}
                         type="button"
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          setAppActionMenu({ kind: 'phone', app });
+                        }}
+                        onPointerDown={() => startAppLongPress('phone', app)}
+                        onPointerUp={cancelAppLongPress}
+                        onPointerLeave={cancelAppLongPress}
+                        onPointerCancel={cancelAppLongPress}
                         onClick={() => {
+                          if (consumeAppLongPress()) return;
+                          if (drawerSelectionMode) {
+                            addPhoneAppShortcut(app);
+                            return;
+                          }
                           const launched = window.MedicLauncher?.launchApp(app.packageName) ?? false;
                           if (launched) setDrawerOpen(false);
                         }}
@@ -1362,7 +1428,20 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
                     <button
                       key={app.packageName}
                       type="button"
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        setAppActionMenu({ kind: 'phone', app });
+                      }}
+                      onPointerDown={() => startAppLongPress('phone', app)}
+                      onPointerUp={cancelAppLongPress}
+                      onPointerLeave={cancelAppLongPress}
+                      onPointerCancel={cancelAppLongPress}
                       onClick={() => {
+                        if (consumeAppLongPress()) return;
+                        if (drawerSelectionMode) {
+                          addPhoneAppShortcut(app);
+                          return;
+                        }
                         const launched =
                           window.MedicLauncher?.launchApp(app.packageName) ?? false;
 
@@ -1410,7 +1489,16 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
                     >
                       <button
                         type="button"
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          setAppActionMenu({ kind: 'medic', app });
+                        }}
+                        onPointerDown={() => startAppLongPress('medic', app)}
+                        onPointerUp={cancelAppLongPress}
+                        onPointerLeave={cancelAppLongPress}
+                        onPointerCancel={cancelAppLongPress}
                         onClick={() => {
+                          if (consumeAppLongPress()) return;
                           setDrawerOpen(false);
                           handleLaunchApp(app);
                         }}
@@ -1446,6 +1534,87 @@ export const HomeLauncherView: React.FC<HomeLauncherViewProps> = ({
                 })
               )}
             </div>
+
+            {appActionMenu && (
+              <div
+                className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-6"
+                onClick={() => setAppActionMenu(null)}
+              >
+                <div
+                  className="w-full max-w-xs rounded-2xl border border-white/20 bg-slate-900 p-5 text-white shadow-2xl space-y-3"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <h3 className="text-base font-semibold">
+                    {appActionMenu.app.name}
+                  </h3>
+
+                  {'packageName' in appActionMenu.app ? (
+                    <>
+                      <button
+                        type="button"
+                        className="w-full rounded-xl bg-white/15 px-4 py-3 text-left text-sm"
+                        onClick={() => {
+                          const exists = (settings.phoneAppShortcuts ?? []).some(
+                            (item) => item.packageName === appActionMenu.app.packageName
+                          );
+
+                          if (exists) {
+                            removePhoneAppShortcut(appActionMenu.app.packageName);
+                          } else {
+                            addPhoneAppShortcut(appActionMenu.app);
+                          }
+
+                          setAppActionMenu(null);
+                        }}
+                      >
+                        {(settings.phoneAppShortcuts ?? []).some(
+                          (item) => item.packageName === appActionMenu.app.packageName
+                        ) ? 'Remove from Home' : 'Move to Home'}
+                      </button>
+
+                      <button
+                        type="button"
+                        className="w-full rounded-xl bg-white/15 px-4 py-3 text-left text-sm"
+                        onClick={() => {
+                          const launched =
+                            window.MedicLauncher?.launchApp(appActionMenu.app.packageName) ?? false;
+
+                          if (launched) {
+                            setDrawerOpen(false);
+                            setDrawerSelectionMode(false);
+                          }
+
+                          setAppActionMenu(null);
+                        }}
+                      >
+                        Launch app
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="w-full rounded-xl bg-white/15 px-4 py-3 text-left text-sm"
+                      onClick={() => {
+                        toggleHideApp(appActionMenu.app.id);
+                        setAppActionMenu(null);
+                      }}
+                    >
+                      {settings.hiddenAppIds.includes(appActionMenu.app.id)
+                        ? 'Move to Home'
+                        : 'Hide from Home'}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className="w-full rounded-xl border border-white/20 px-4 py-3 text-left text-sm text-white/70"
+                    onClick={() => setAppActionMenu(null)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

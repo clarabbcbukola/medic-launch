@@ -161,11 +161,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         currentUser.emailVerified === true &&
         currentProfile?.accountStatus === 'active'
       ) {
-        try {
-          await registerMedicDeviceToken(currentUser.uid);
-        } catch (error) {
+        void registerMedicDeviceToken(currentUser.uid).catch((error) => {
           console.error('Unable to register Medic Launch device token:', error);
-        }
+        });
       }
     } finally {
       if (auth.currentUser?.uid === currentUser.uid) {
