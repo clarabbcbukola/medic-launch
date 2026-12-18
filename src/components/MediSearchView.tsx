@@ -239,7 +239,7 @@ export const MediSearchView: React.FC<MediSearchViewProps> = ({
                         {drug.genericName}
                       </div>
                       <div className="text-xs text-[var(--ml-text-muted)] truncate mt-0.5">
-                        {drug.nigerianBrandNames.slice(0, 3).join(' · ')}
+                        {(Array.isArray(drug.nigerianBrandNames) ? drug.nigerianBrandNames : []).slice(0, 3).join(' · ')}
                       </div>
                       <div className="text-[11px] text-[var(--ml-text-muted)] mt-1">
                         {drug.verificationStatus === 'verified'
@@ -274,7 +274,7 @@ export const MediSearchView: React.FC<MediSearchViewProps> = ({
                   {activeDrug.genericName}
                 </h2>
                 <p className="text-xs sm:text-sm text-[var(--ml-text-muted)]">
-                  Common brands in Nigeria: {activeDrug.nigerianBrandNames.join(', ')}
+                  Common brands in Nigeria: {(Array.isArray(activeDrug.nigerianBrandNames) ? activeDrug.nigerianBrandNames : []).join(', ')}
                 </p>
               </div>
 
@@ -304,7 +304,7 @@ export const MediSearchView: React.FC<MediSearchViewProps> = ({
               <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-600/30 flex items-start gap-2.5 text-xs text-[var(--ml-text)]">
                 <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                 <span>
-                  <strong>Dosage Not Verified for Automated Calculation:</strong> This entry requires specialist stewardship and local institutional TDM protocols.
+                  <strong>Dosage Not Verified for Automated Calculation:</strong> Verify the dose against an authoritative reference and applicable local protocol before clinical use.
                 </span>
               </div>
             )}
@@ -458,6 +458,17 @@ export const MediSearchView: React.FC<MediSearchViewProps> = ({
                   </p>
                 </div>
 
+                {activeDrug.paediatricDosage.quickDosingTable22_1 && (
+                  <div className="p-4 rounded-2xl bg-[var(--ml-bg)] border border-[var(--ml-border)] space-y-2">
+                    <div className="text-xs font-semibold text-[var(--ml-text-muted)]">
+                      Reference Dosing Table
+                    </div>
+                    <pre className="text-xs text-[var(--ml-text)] whitespace-pre-wrap font-sans">
+                      {activeDrug.paediatricDosage.quickDosingTable22_1}
+                    </pre>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="p-4 rounded-2xl bg-[var(--ml-bg)] border border-[var(--ml-border)]">
                     <div className="text-xs text-[var(--ml-text-muted)]">Frequency</div>
@@ -514,6 +525,20 @@ export const MediSearchView: React.FC<MediSearchViewProps> = ({
 
             {activeTab === 'safety' && (
               <div className="space-y-4">
+                {activeDrug.safety.overdoseAndToxicity &&
+                  activeDrug.safety.overdoseAndToxicity.length > 0 && (
+                    <div className="p-4 rounded-2xl bg-red-500/10 border border-red-600/25 space-y-1.5">
+                      <div className="text-xs font-semibold text-red-700 dark:text-red-400">
+                        Overdose and Toxicity
+                      </div>
+                      <ul className="list-disc pl-5 text-xs sm:text-sm text-[var(--ml-text)] space-y-1">
+                        {activeDrug.safety.overdoseAndToxicity.map((item, index) => (
+                          <li key={`${index}-${item}`}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
                 <div className="p-4 rounded-2xl bg-red-500/10 border border-red-600/25 space-y-1.5">
                   <div className="flex items-center gap-2 text-xs font-semibold text-red-700 dark:text-red-400">
                     <ShieldAlert className="w-4 h-4" />

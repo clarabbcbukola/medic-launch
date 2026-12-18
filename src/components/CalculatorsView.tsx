@@ -68,12 +68,31 @@ export const CalculatorsView: React.FC<CalculatorsViewProps> = ({
   presetInjection,
   lowDataMode = false,
 }) => {
-  const paediatricCalculatorEntries = formularyEntries.filter(
-    (drug) => drug.verificationStatus === 'verified' &&
+  const paediatricReferenceEntries = formularyEntries.filter(
+    (drug) => drug.verificationStatus === 'verified' && (
+      [
+        drug.paediatricDosage.summary,
+        drug.paediatricDosage.mgPerKgNote,
+        drug.paediatricDosage.frequency,
+        drug.paediatricDosage.maxDoseCap,
+        drug.paediatricDosage.duration,
+        drug.paediatricDosage.quickDosingTable22_1,
+      ].some((value) => typeof value === 'string' && value.trim().length > 0) ||
       drug.paediatricDosage.calculatorPresets.length > 0
+    )
   );
   const adultReferenceEntries = formularyEntries.filter(
-    (drug) => drug.verificationStatus === 'verified'
+    (drug) => drug.verificationStatus === 'verified' && (
+      [
+        drug.adultDosage.standardRegimen,
+        drug.adultDosage.frequency,
+        drug.adultDosage.maxDailyDose,
+        drug.adultDosage.duration,
+      ].some((value) => typeof value === 'string' && value.trim().length > 0) ||
+      (drug.adultDosage.indicationSpecific?.some(
+        (item) => item.indication.trim().length > 0 || item.regimen.trim().length > 0
+      ) ?? false)
+    )
   );
 
   const [activeId, setActiveId] = useState<string>(initialCalculatorId);
@@ -108,8 +127,8 @@ export const CalculatorsView: React.FC<CalculatorsViewProps> = ({
   }, [presetInjection]);
 
   const selectedPaedDrug = useMemo(
-    () => paediatricCalculatorEntries.find((d) => d.id === paedDrugId) || paediatricCalculatorEntries[0],
-    [paedDrugId, paediatricCalculatorEntries, formularyEntries]
+    () => paediatricReferenceEntries.find((d) => d.id === paedDrugId) || paediatricReferenceEntries[0],
+    [paedDrugId, paediatricReferenceEntries, formularyEntries]
   );
 
   const handleSelectPaedPreset = (preset: PaediatricDosingPreset) => {
@@ -356,21 +375,21 @@ export const CalculatorsView: React.FC<CalculatorsViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <label className="block space-y-1.5">
                   <span className="text-xs font-medium text-[var(--ml-text-muted)]">
-                    Verified Formulary Medicine
+                    Paediatric Reference Medicine
                   </span>
                   <select
                     value={paedDrugId}
                     onChange={(e) => {
                       const nextId = e.target.value;
                       setPaedDrugId(nextId);
-                      const d = paediatricCalculatorEntries.find((item) => item.id === nextId);
+                      const d = paediatricReferenceEntries.find((item) => item.id === nextId);
                       if (d && d.paediatricDosage.calculatorPresets[0]) {
                         handleSelectPaedPreset(d.paediatricDosage.calculatorPresets[0]);
                       }
                     }}
                     className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--ml-bg)] border border-[var(--ml-border)] text-sm text-[var(--ml-text)]"
                   >
-                    {paediatricCalculatorEntries.map((d) => (
+                    {paediatricReferenceEntries.map((d) => (
                       <option key={d.id} value={d.id}>
                         {d.genericName}
                       </option>
@@ -421,6 +440,37 @@ export const CalculatorsView: React.FC<CalculatorsViewProps> = ({
                   <div>
                     <strong>Dosage Not Verified:</strong> {selectedPaedDrug.genericName} is marked unverified for automated paediatric calculation. Consult specialist NSTG / institutional TDM guidelines directly.
                   </div>
+                </div>
+              ) : selectedPaedDrug.paediatricDosage.calculatorPresets.length === 0 ? (
+                <div className="p-4 rounded-2xl bg-[var(--ml-bg)] border border-[var(--ml-border)] space-y-3 text-xs text-[var(--ml-text)]">
+                  <strong>Paediatric Reference — No Automated Calculator Preset</strong>
+                  <p>This medicine is available as a paediatric dosage reference. An automated dose is not generated because no validated calculator preset is recorded.</p>
+                  {selectedPaedDrug.paediatricDosage.summary && (
+                    <p><strong>Dosage:</strong> {selectedPaedDrug.paediatricDosage.summary}</p>
+                  )}
+                  {selectedPaedDrug.paediatricDosage.mgPerKgNote && (
+                    <p><strong>Weight-based note:</strong> {selectedPaedDrug.paediatricDosage.mgPerKgNote}</p>
+                  )}
+                  {selectedPaedDrug.paediatricDosage.frequency && (
+                    <p><strong>Frequency:</strong> {selectedPaedDrug.paediatricDosage.frequency}</p>
+                  )}
+                  {selectedPaedDrug.paediatricDosage.maxDoseCap && (
+                    <p><strong>Maximum dose:</strong> {selectedPaedDrug.paediatricDosage.maxDoseCap}</p>
+                  )}
+                  {selectedPaedDrug.paediatricDosage.duration && (
+                    <p><strong>Duration:</strong> {selectedPaedDrug.paediatricDosage.duration}</p>
+                  )}
+                  {selectedPaedDrug.paediatricDosage.quickDosingTable22_1 && (
+                    <p><strong>Quick dosing table:</strong> {selectedPaedDrug.paediatricDosage.quickDosingTable22_1}</p>
+                  )}
+                  {selectedPaedDrug.references.length > 0 && (
+                    <div className="pt-2 border-t border-[var(--ml-border)]">
+                      <strong>Clinical references</strong>
+                      {selectedPaedDrug.references.map((reference, index) => (
+                        <p key={`${reference.source}-${index}`}>{reference.source}{reference.detail ? ` — ${reference.detail}` : ''}</p>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <>
@@ -549,7 +599,7 @@ export const CalculatorsView: React.FC<CalculatorsViewProps> = ({
             <div className="space-y-4">
               <label className="block space-y-1.5">
                 <span className="text-xs font-medium text-[var(--ml-text-muted)]">
-                  Select Verified Medicine
+                  Select Adult Dosage Reference
                 </span>
                 <select
                   value={adultDrugId}

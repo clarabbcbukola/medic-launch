@@ -1191,14 +1191,26 @@ match /users/{uid}/fcmTokens/{tokenId} {
 
       allow update: if isAdmin()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status', 'updatedBy', 'updatedAt', 'lastAuditId', 'lastAuditAction'
+          'status', 'verificationStatus', 'updatedBy', 'updatedAt', 'lastAuditId', 'lastAuditAction'
         ])
         && request.resource.data.updatedBy == request.auth.uid
         && request.resource.data.updatedAt == request.time
         && request.resource.data.lastAuditId is string
         && (
           (
+            (!('verificationStatus' in resource.data) || resource.data.verificationStatus != 'verified')
+            && request.resource.data.verificationStatus == 'verified'
+            && request.resource.data.status == resource.data.status
+            && request.resource.data.lastAuditAction == 'verification_confirmed'
+            && hasMatchingFormularyAudit(
+              medicineId, request.resource.data.lastAuditId,
+              'verification_confirmed', resource.data.status, resource.data.status
+            )
+          )
+          ||
+          (
             resource.data.status == 'draft'
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['verificationStatus'])
             && request.resource.data.status == 'pending_review'
             && request.resource.data.lastAuditAction == 'submitted_for_review'
             && hasMatchingFormularyAudit(
@@ -1209,6 +1221,7 @@ match /users/{uid}/fcmTokens/{tokenId} {
           ||
           (
             resource.data.status == 'pending_review'
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['verificationStatus'])
             && request.resource.data.status == 'approved'
             && request.resource.data.lastAuditAction == 'approved'
             && hasMatchingFormularyAudit(
@@ -1219,6 +1232,7 @@ match /users/{uid}/fcmTokens/{tokenId} {
           ||
           (
             resource.data.status == 'approved'
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['verificationStatus'])
             && request.resource.data.status == 'published'
             && request.resource.data.lastAuditAction == 'published'
             && hasMatchingFormularyAudit(
@@ -1229,6 +1243,7 @@ match /users/{uid}/fcmTokens/{tokenId} {
           ||
           (
             resource.data.status == 'published'
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['verificationStatus'])
             && request.resource.data.status == 'retired'
             && request.resource.data.lastAuditAction == 'retired'
             && hasMatchingFormularyAudit(
@@ -1322,6 +1337,12 @@ match /users/{uid}/fcmTokens/{tokenId} {
             request.resource.data.action == 'retired'
             && request.resource.data.fromStatus == 'published'
             && request.resource.data.toStatus == 'retired'
+          )
+          ||
+          (
+            request.resource.data.action == 'verification_confirmed'
+            && request.resource.data.fromStatus == request.resource.data.toStatus
+            && request.resource.data.toStatus in ['draft', 'pending_review', 'approved', 'published', 'retired']
           )
         )
         && hasMatchingFormularyMedicine(

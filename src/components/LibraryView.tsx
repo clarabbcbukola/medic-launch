@@ -18,6 +18,9 @@ import {
   createFormularyDraft,
   listAdminFormulary,
   transitionFormularyRecord,
+  bulkTransitionFormularyRecords,
+  previewImportedVerificationUpdate,
+  verifyPreviouslyImportedRecords,
   type AdminFormularyRecord,
 } from '../services/formularyService';
 
@@ -25,6 +28,7 @@ interface LibraryViewProps {
   isAdmin: boolean;
   adminLoading: boolean;
   formularyEntries: DrugReferenceEntry[];
+  onRefreshFormulary: () => Promise<void>;
   savedDrugIds: string[];
   onOpenDrug: (drugId: string) => void;
   onRemoveSavedDrug: (drugId: string) => void;
@@ -40,6 +44,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   isAdmin,
   adminLoading,
   formularyEntries,
+  onRefreshFormulary,
   savedDrugIds,
   onOpenDrug,
   onRemoveSavedDrug,
@@ -65,6 +70,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [adminError, setAdminError] = useState('');
   const [draftJson, setDraftJson] = useState('');
   const [importReport, setImportReport] = useState('');
+  const [verificationPreview, setVerificationPreview] = useState<AdminFormularyRecord[] | null>(null);
 
   const refreshAdminRecords = async () => {
     setAdminBusy(true);
@@ -182,8 +188,142 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     try {
       await transitionFormularyRecord(id, action);
       await refreshAdminRecords();
+      if (action === 'publish' || action === 'retire') {
+        await onRefreshFormulary();
+      }
     } catch (error) {
       setAdminError(error instanceof Error ? error.message : 'The formulary action failed.');
+    } finally {
+      setAdminBusy(false);
+    }
+  };
+
+  const handleBulkFormularyAction = async (
+    action: 'submit' | 'approve' | 'publish'
+  ) => {
+    const expectedStatus = {
+      submit: 'draft',
+      approve: 'pending_review',
+      publish: 'approved',
+    } as const;
+
+    const eligible = adminRecords.filter(
+      (record) => record.status === expectedStatus[action]
+    );
+
+    if (eligible.length === 0) return;
+
+    const actionLabel = {
+      submit: 'submit for review',
+      approve: 'approve',
+      publish: 'publish',
+    }[action];
+
+    const medicinePreview = eligible
+      .map((record, index) => `${index + 1}. ${record.genericName} (ID: ${record.id})`)
+      .join(String.fromCharCode(10));
+
+    const confirmed = window.confirm(
+      `BULK ACTION: ${actionLabel.toUpperCase()}
+
+` +
+      `You are about to ${actionLabel} ${eligible.length} eligible medicine records:
+
+` +
+      `${medicinePreview}
+
+` +
+      `Each changed record will receive an audit entry.
+Do you want to continue?`
+    );
+
+    if (!confirmed) return;
+
+    setAdminBusy(true);
+    setAdminError('');
+    setImportReport('');
+
+    try {
+      const changed = await bulkTransitionFormularyRecords(
+        eligible.map((record) => record.id),
+        action
+      );
+
+      setImportReport(
+        `${changed} of ${eligible.length} eligible records successfully ${actionLabel}.`
+      );
+
+      await refreshAdminRecords();
+
+      if (action === 'publish') {
+        await onRefreshFormulary();
+      }
+    } catch (error) {
+      setAdminError(
+        error instanceof Error
+          ? error.message
+          : 'The bulk formulary action failed.'
+      );
+      await refreshAdminRecords();
+    } finally {
+      setAdminBusy(false);
+    }
+  };
+
+  const handlePreviewVerification = async () => {
+    setAdminBusy(true);
+    setAdminError('');
+    setImportReport('');
+    try {
+      const records = await previewImportedVerificationUpdate();
+      setVerificationPreview(records);
+      setImportReport(
+        records.length
+          ? `Preview ready: ${records.length} previously imported records need verification confirmation.`
+          : 'No previously imported records currently need verification confirmation.'
+      );
+    } catch (error) {
+      setAdminError(error instanceof Error ? error.message : 'Unable to preview imported records.');
+    } finally {
+      setAdminBusy(false);
+    }
+  };
+
+  const handleRunVerification = async () => {
+    if (!verificationPreview || verificationPreview.length === 0) return;
+
+    const medicinePreview = verificationPreview
+      .map((record, index) => `${index + 1}. ${record.genericName} (ID: ${record.id})`)
+      .join(String.fromCharCode(10));
+
+    const confirmed = window.confirm(
+      `VERIFY ${verificationPreview.length} PREVIEWED IMPORTED RECORDS?\n\n` +
+      `${medicinePreview}\n\n` +
+      'Only these listed records will be checked again and updated.\n' +
+      'Their workflow status, dosage fields and references will be preserved.\n' +
+      'Audit entries will be created. No records will be published.\n\n' +
+      'Continue?'
+    );
+
+    if (!confirmed) return;
+
+    setAdminBusy(true);
+    setAdminError('');
+    setImportReport('');
+    try {
+      const changed = await verifyPreviouslyImportedRecords(
+        verificationPreview.map((record) => record.id)
+      );
+      setImportReport(
+        `${changed} of ${verificationPreview.length} previewed records were updated. ` +
+        'Workflow statuses and dosage/reference data were preserved; no publication was performed.'
+      );
+      setVerificationPreview(null);
+      await refreshAdminRecords();
+      await onRefreshFormulary();
+    } catch (error) {
+      setAdminError(error instanceof Error ? error.message : 'Verification update failed.');
+      await refreshAdminRecords();
     } finally {
       setAdminBusy(false);
     }
@@ -357,11 +497,92 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               )}
             </div>
 
+            <div className="space-y-3 border-t border-[var(--ml-border)] pt-4">
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--ml-text)]">
+                  Verify previously imported records
+                </h3>
+                <p className="text-xs text-[var(--ml-text-muted)] mt-1">
+                  Preview existing Firestore records that are currently unverified. Bundled seed medicines are excluded.
+                  This confirms the clinical-reference provenance supplied for these imports;
+                  it does not replace independent clinical review.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={adminBusy}
+                onClick={() => void handlePreviewVerification()}
+                className="min-h-[42px] px-4 rounded-xl border border-[var(--ml-border)] text-xs font-semibold text-[var(--ml-text)] disabled:opacity-50"
+              >
+                {adminBusy ? 'Please wait…' : 'Preview imported records'}
+              </button>
+              {verificationPreview !== null && (
+                <div className="space-y-3">
+                  <p className="text-xs font-semibold text-[var(--ml-text)]">
+                    {verificationPreview.length} record(s) in this preview
+                  </p>
+                  {verificationPreview.length > 0 && (
+                    <ol className="max-h-56 overflow-y-auto space-y-1 p-3 rounded-xl bg-[var(--ml-bg)] border border-[var(--ml-border)] text-xs text-[var(--ml-text)]">
+                      {verificationPreview.map((record) => (
+                        <li key={record.id} className="break-words">
+                          <span className="font-semibold">{record.genericName}</span>
+                          <span className="block text-[var(--ml-text-muted)]">ID: {record.id}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                  <button
+                    type="button"
+                    disabled={adminBusy || verificationPreview.length === 0}
+                    onClick={() => void handleRunVerification()}
+                    className="min-h-[42px] px-4 rounded-xl bg-[var(--ml-accent)] text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    Confirm verification for listed records
+                  </button>
+                </div>
+              )}
+            </div>
+
             {adminError && (
               <p role="alert" className="p-3 rounded-xl bg-red-500/10 text-red-700 dark:text-red-300 text-sm">
                 {adminError}
               </p>
             )}
+          </div>
+
+          <div className="p-4 rounded-2xl bg-[var(--ml-surface)] border border-[var(--ml-border)] space-y-3">
+            <div>
+              <h3 className="font-bold text-sm text-[var(--ml-text)]">Bulk workflow actions</h3>
+              <p className="text-xs text-[var(--ml-text-muted)] mt-1">
+                Each action affects only records currently in its matching status. Approval remains a separate review decision, and every changed record is audited.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={adminBusy || !adminRecords.some((record) => record.status === 'draft')}
+                onClick={() => void handleBulkFormularyAction('submit')}
+                className="px-3 py-2 rounded-lg bg-[var(--ml-surface-muted)] text-xs font-semibold text-[var(--ml-text)] disabled:opacity-50"
+              >
+                Submit all drafts ({adminRecords.filter((record) => record.status === 'draft').length})
+              </button>
+              <button
+                type="button"
+                disabled={adminBusy || !adminRecords.some((record) => record.status === 'pending_review')}
+                onClick={() => void handleBulkFormularyAction('approve')}
+                className="px-3 py-2 rounded-lg bg-[var(--ml-surface-muted)] text-xs font-semibold text-[var(--ml-text)] disabled:opacity-50"
+              >
+                Approve all pending ({adminRecords.filter((record) => record.status === 'pending_review').length})
+              </button>
+              <button
+                type="button"
+                disabled={adminBusy || !adminRecords.some((record) => record.status === 'approved')}
+                onClick={() => void handleBulkFormularyAction('publish')}
+                className="px-3 py-2 rounded-lg bg-[var(--ml-accent)] text-xs font-semibold text-white disabled:opacity-50"
+              >
+                Publish all approved ({adminRecords.filter((record) => record.status === 'approved').length})
+              </button>
+            </div>
           </div>
 
           <div className="space-y-3">
@@ -423,7 +644,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </div>
                   <h3 className="text-base font-bold text-[var(--ml-text)]">{drug.genericName}</h3>
                   <p className="text-xs text-[var(--ml-text-muted)]">
-                    Brands: {drug.nigerianBrandNames.slice(0, 3).join(', ')}
+                    Brands: {(Array.isArray(drug.nigerianBrandNames) ? drug.nigerianBrandNames : []).slice(0, 3).join(', ')}
                   </p>
                   <p className="text-xs text-[var(--ml-text)] pt-1 line-clamp-2">
                     {drug.adultDosage.standardRegimen}

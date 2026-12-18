@@ -74,6 +74,7 @@ export function App() {
     entries: loadedFormularyEntries,
     source: formularySource,
     loading: formularyLoading,
+    refresh: refreshFormulary,
   } = useFormulary();
   const formularyEntries = loadedFormularyEntries;
   const [activeTab, setActiveTab] = useState<NavTab>('home');
@@ -430,6 +431,7 @@ export function App() {
             isAdmin={isAdmin}
             adminLoading={adminLoading}
             formularyEntries={formularyEntries}
+            onRefreshFormulary={refreshFormulary}
             savedDrugIds={savedDrugIds}
             onOpenDrug={(drugId) => {
               setSearchInitQuery('');

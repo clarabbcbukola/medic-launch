@@ -148,11 +148,13 @@ export interface DrugReferenceEntry {
     maxDoseCap: string;
     duration: string;
     calculatorPresets: PaediatricDosingPreset[];
+    quickDosingTable22_1?: string;
   };
   safety: {
     contraindications: string[];
     precautions: string[];
     adverseEffects: string[];
+    overdoseAndToxicity?: string[];
     renalAdjustment: string;
     hepaticAdjustment: string;
     pregnancyAndBreastfeeding: string;
